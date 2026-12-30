@@ -974,7 +974,7 @@ class Play {
  constructor(emit=null){
   this.emit=emit||(()=>{});
   this.scene=course;this.zones=course?createProps():[];this.bond=null;this.invuln=0;this.callTime=0;this.burst=0;this.hint=null;this.gateTime=-30;this.coast=0;this.dangerAt=-20;this.markAt=-3;this.fold=0;this.color=worldNo;
-  this.time=0;this.tick=0;this.tilt=0;this.lean=0;this.input=0;
+  this.time=0;this.tick=0;this.musicTicks=0;this.serenade=null;this.flowerMark=null;this.tilt=0;this.lean=0;this.input=0;
   this.team=[member(launch.x,launch.y)];this.lead=this.team[0];
   this.lead.hold=.11;this.lead.contact=.056;
   this.total=1;this.splitAt=-5;this.mergeAt=-5;this.joining=0;
@@ -1117,9 +1117,8 @@ class Play {
   }else if(p.buoy>0)p.buoy=max(0,p.buoy-STEP);
   if(this.closed&&p.x>=SWITCH-124-p.r&&p.x<=SWITCH+181&&p.y>1960&&p.y<2620){
    if(p.n===this.total&&!this.joining){
-    this.closed=false;this.opened=this.time;this.sound('unlock');
-    this.replyAt=max(this.time+.084,this.mergeAt+1.528);
-    this.spray('bloom',p,p.n)
+    this.closed=false;this.opened=this.time;this.challenge=0;this.replyAt=0;
+    this.flowerMark={tick:this.tick,x:SWITCH,y:hAt(SWITCH)-43,rule:'curtain'}
    }
    else if(p.x>=SWITCH-14-p.r){
     p.x=SWITCH-14-p.r;p.vx=min(p.vx,0);p.blocked+=STEP;
@@ -1877,15 +1876,21 @@ function passGate(r,p,e){
  const rest=e.rule!=='part'||r.total<=4||(!r.callTime&&r.time-r.mergeAt>.135);
  if(good&&rest&&!p.recall&&!r.joining&&(p.y>e.floor-480||p.x>=e.x-105-p.r)){
   e.open=true;e.opened=r.time;r.hint=null;
-  r.gateTime=r.time;r.lastGate=e;r.sound('unlock');r.replyAt=max(r.time+.13,r.mergeAt+1.52);
-  r.spray('bloom',p,p.n);r.stats.gates=(r.stats.gates||0)+1;
+  r.gateTime=r.time;r.lastGate=e;r.stats.gates=(r.stats.gates||0)+1;
+  if(e.rule==='choir'||e.rule==='full'){
+   r.flowerMark={tick:r.tick,x:e.x,y:e.y+6,rule:e.rule,id:e.id};
+   r.replyAt=0
+  }else{
+   r.sound('unlock');r.replyAt=max(r.time+.13,r.mergeAt+1.52);
+   r.spray('bloom',p,p.n)
+  }
   if(e.rule==='part')r.stats.partGate=p.n
  }else if(p.x>e.x-18-p.r){
   p.x=e.x-18-p.r;p.vx=min(p.vx,0);p.blocked+=STEP;
   if(p.blocked>.116&&!r.joining){
    const a=e.rule==='bud'?'向左倾斜，跳起来摘一颗苹果':e.rule==='part'?(p.n<=4?'合到 2 至 4 人就松手':'先分裂，再合成 2 至 4 人'):
     e.rule==='orb'?(r.devices.some(z=>z.kind==='orb'&&z.perched&&!z.open)?'回到彩球顶，再跳一下':'向右倾斜，让彩球滚上贝壳'):e.rule==='split'?'轻按分裂，让小队穿行':
-    e.rule==='full'?(worldNo===3?'按住合体，大家一起敲鼓':'按住合体，让整队一起过门'):'把同学聚到一起，唱开花门';
+    e.rule==='full'?'按住合体，大家一起唱开花门':'把同学聚到一起，唱开花门';
    showHint(r,a,.93)
   }
  }
@@ -2942,7 +2947,7 @@ function world(r,v,t){
  if(course)foreignProps(r,v,t,inks);else stageProps(r,v,t,inks);
  if(typeof collectArt==='function')collectArt(r,v,t,inks);
  if(typeof teamArt==='function'){
-  c.save();c.clip(valleyAir,'evenodd');teamArt(r,v,t);c.restore()
+  c.save();c.clip(valleyAir,'evenodd');if(r.serenade)alpha(serenadeBody(r.serenade));teamArt(r,v,t);c.restore()
  }
  else for(const p of r.team){circle(p.x,p.y,p.r,PAPER,NAVY,1);circle(p.x+6,p.y,4,INK)}
  if(course)foregroundObjects(r,v,t,inks);
@@ -3032,7 +3037,7 @@ const jukebox={
   this.request=null;
   if(!backing||this.paused||run!==session||prefs.mute)return;
   const ac=this.ac,at=ac.currentTime+.016;
-  const base=ui.mode==='ready'?0:session.time;
+  const base=ui.mode==='ready'?0:displayTick(session)*STEP;
   const span=min((SCORES[worldNo]||VERSE)[0],backing.duration,song?.duration||Infinity);
   const position=base%span,gain=ac.createGain(),sources=[];
   gain.gain.value=0;gain.gain.setTargetAtTime(1,at,.048);gain.connect(this.ambient);
@@ -3059,7 +3064,7 @@ const jukebox={
   if(!a||this.paused||a.session!==r)return;
   const t=this.ac.currentTime;
   const play=ui.mode==='play'&&!r.done;
-  const voices=play?r.total:0,many=r.team.length>1;
+  const voices=play&&!r.serenade?r.total:0,many=r.team.length>1;
   const mode=(voices*2+(many?1:0))*2+(this.singing?1:0);
   if(a.last!==mode){
    a.last=mode;
@@ -3196,7 +3201,7 @@ function gameLip(r,t,p){
  }
  const hop=t-r.yipAt;
  if(hop>=0&&hop<.3)return {open:.27+.65*sin(hop*PI/.3),round:.432};
- const heard=manual||ghost?t:(r.sungAt??t);
+ const base=t+r.musicTicks*STEP,heard=manual||ghost?base:(r.sungAt??base);
  return mouths(verses[worldNo],heard%(SCORES[worldNo]||VERSE)[0],p,r.team.length>=3,r.team.length===1)
 }
 function voiceLevel(name){
@@ -3235,7 +3240,7 @@ Object.assign(jukebox,{
   gain.gain.value=0;gain.gain.setTargetAtTime(voiceLevel(key),t,.009);
   src.connect(gain);gain.connect(this.cues);
   this.singing={src,gain,key,t0:t-el/rate};
-  this.duck=voiceDip(key);this.setVolumes();this.update(run);
+  this.duck=run.serenade?min(.32,voiceDip(key)):voiceDip(key);this.setVolumes();this.update(run);
   src.onended=()=>{
    src.disconnect();gain.disconnect();
    if(this.singing?.src===src){this.singing=null;this.duck=1;this.setVolumes();this.update(run)}
@@ -3244,7 +3249,8 @@ Object.assign(jukebox,{
  },
  resumeVoice(){
   if(run?.vocal&&ui.mode==='play'&&!this.paused){
-   const {key,start}=run.vocal,offset=run.time-start;
+   const {key,start}=run.vocal,show=run.serenade;
+   const offset=show?.voice?(show.age-show.voice.at)*STEP:run.time-start;
    if(offset>=0&&offset<(CALLS[key]?.[1]||0)-.12&&(!film||film.rate===1))this.sing(key,offset)
   }
  }
@@ -3769,7 +3775,12 @@ function teamArt(r,v,t){
  }
  const order=people.length===1?people:[...people].sort((a,b)=>a.id===0?1:b.id===0?-1:a.y-b.y);
  for(let m of order)if(inShot(m.x,m.y,v,m.r*2+40)){
-  put();if(r.invuln>0)alpha(.83+.17*cos(t*34));mascot(m,r,t);pop();
+  put();
+  if(r.serenade){
+   const k=.22+.78*serenadeBody(r.serenade);
+   c.translate(m.x,m.y);c.scale(k,k);c.translate(-m.x,-m.y)
+  }
+  if(r.invuln>0)alpha(.83+.17*cos(t*34));mascot(m,r,t);pop();
   if(people.length>1&&m.n>1&&!m.recall&&(t-r.markAt<2.1||r.joining||m===r.lead)){
    put(m.x,m.y-m.r*1.19-32,1,-v.angle);oval(0,0,22,17,'#33244e');text(''+m.n,0,0,21,MILK);pop()
   }
@@ -3920,12 +3931,14 @@ function sparks(r,v,t){
 
 // A small bell flower at the lip unfolds into a fan when the group is heavy.
 function seedCurtain(r,t,ink){
+ if(!r.closed&&(!r.serenade||r.serenade.age>=21))return;
  const root=hAt(SWITCH)+2,passed=r.time-r.opened;
  const f=r.closed?0:smooth(passed/.592);
  const tip=lerp(root-45,2011,f),radius=1-f;
  if(f>=1)return;
  const nod=sin(t*2.81)*.052;
  put(SWITCH,0);
+ if(r.serenade)alpha(ramp(r.serenade.age,21,11));
  c.beginPath();c.moveTo(-12,2033);
  c.bezierCurveTo(11,2185,-28,tip-127,-11,tip);
  c.quadraticCurveTo(0,tip+24,14,tip-5);
@@ -4150,8 +4163,10 @@ function gateArt(r,e,t,pal){
  if(e.rule==='bud')return tuningBell(r,e,t);
  const k=1-smooth(e.charge),opening=e.open;
  const n=min(r.total,e.n),wide=e.rule==='part',song=e.rule==='choir'||e.rule==='full';
+ if(song&&opening&&(!r.serenade||r.flowerMark.id!==e.id||r.serenade.age>=21))return;
  const x=e.x,y=e.y+6,steel=worldNo===3?'#581c32':'#243658';
  put(x,y,1,foothold(e.x).a*.29);
+ if(song&&opening)alpha(ramp(r.serenade.age,21,11));
  if(k>0){
   put(0,0,1,0,k);
   path('M-32 22C-9-113-44-186-18-319L18-326C36-267 9-149 32 22Z',steel);
@@ -4444,6 +4459,372 @@ function recital(r,v,t){
  }
 }
 
+// A flower owns a single encounter. Simulation ticks and the input tape stay
+// at the lip of the gate until every singer has returned to its own group.
+function displayTick(r){return r.tick+r.musicTicks}
+function beginSerenade(r){
+ const mark=r.flowerMark,hang=mark.rule==='curtain',full=mark.rule==='full';
+ const a=hang?0:foothold(mark.x).a*.29;
+ const x=mark.x+337*sin(a),y=mark.y-(hang?0:337*cos(a));
+ const cast=[];
+ for(const parent of r.team)for(const id of parent.ids){
+  const child=member(0,0,id);child.hold=1;
+  cast.push({parent,child})
+ }
+ cast.sort((u,v)=>u.child.id-v.child.id);
+ const lead=['','gate','hum0',full?'hum1':'hum2',full?'hum0':'hum1',full?'hum2':'hum0'][worldNo];
+ const cue=[],notes=[];
+ function phrase(key,at,part){
+  cue.push({at,key,part});
+  if(part==='flower')return;
+  let last=-1;
+  for(const [u,d,slot] of CALLS[key][2]){
+   if(u<last+.167)continue;
+   last=u;
+   const index=(slot+3*(notes.length%max(1,floor(cast.length/3))))%cast.length;
+   notes.push({start:at*STEP+u,span:.7+.22*d,index,slot})
+  }
+ }
+ const first=76,echo=first+({hum0:197,hum1:174,hum2:225}[lead]||0);
+ phrase(lead,first,'choir');
+ if(!hang)phrase('gate'+worldNo,echo,'choir');
+ const reply=hang?first+280:echo+128;
+ phrase('choir',reply,'flower');
+ r.serenade={mark,hang,x,y,a,age:0,first,reply,end:reply+230,cast,cue,notes,voice:null,ink:dyes(x,y)};
+ r.vocal=null;r.calledAt=null;r.replyAt=0;
+ r.sound('unlock')
+}
+function tickSerenade(r){
+ const s=r.serenade;
+ s.age++;r.musicTicks++;
+ for(const cue of s.cue)if(cue.at===s.age){
+  s.voice=cue;r.calledAt=null;
+  r.sound('reply',{},cue.key)
+ }
+ if(s.age===s.reply+57)r.sound('swoop');
+ if(s.age>=s.end){
+  r.serenade=null;r.vocal=null;r.calledAt=null;r.soundAt=r.time;
+  r.flowerMark=null
+ }
+}
+function serenadeBody(s){
+ return 1-ramp(s.age,9,27)*ramp(s.end-s.age,6,25)
+}
+function flowerFrame(s,v,secondary){
+ const sec=s.age*STEP,after=(s.age-s.reply)*STEP,back=(s.end-s.age)*STEP;
+ const enter=ramp(sec,0,.6),leave=ramp(back,0,.58),focus=enter*leave;
+ const fade=ramp(sec,.168,.351)*ramp(back,.142,.362);
+ const n=s.cast.length,upright=tall&&H/W>1.29;
+ const k=min(W/(upright?754:1217),H/(upright?1072:695));
+ const w=W/k,h=H/k;
+ const cx=upright?0:-183,fy=upright?-min(h*.195,265):-86;
+ const fx=upright?55:349,ground=upright?min(h*.324,407):225;
+ const rows=n<=5?1:n<=12?2:3;
+ const count=Math.ceil(n/rows);
+ const size=min(n<=2?115:n<=5?83:n<=8?82:n<=10?69:n<=12?61:57,(upright?664:rows===3?717:745)/(count*2.09));
+ const song=ramp(sec,.48,.83)*ramp(after,.31,-.05);
+ const beat=sin((sec-.53)*11.24);
+ const joy=ramp(after,-.132,.163);
+ const fly=ramp(after,.478,1.465),reach=ramp(after,.04,.51);
+ const squash=sin(PI*ramp(after,.296,.595));
+ const show=(prefs.reduced?.4:1);
+ const bob=sin(sec*4.11)*7+beat*song*6;
+ const follow=secondary?ramp(after,-.592,.136):0;
+ const slide=secondary?(1-follow)*ramp(sec,.076,.522)*min(240,w*.13):0;
+ const headX=fx+(upright?-36:-6)+show*(13*sin(sec*2.83)+11*beat*song)+reach*(upright?-17:10)+
+             show*(upright?114:70)*sin(fly*TAU)+fly*(upright?-49:46)+slide;
+ const headY=fy+bob*show-joy*29+38*squash-82*sin(PI*ramp(after,.461,1.127))-fly**2.55*(h*.5+fy+327);
+ const fr=(upright?178:153)*(1+song*.023*beat+joy*.09+.105*sin(PI*ramp(after,-.078,.31))-.38*fly);
+ const scale=secondary?lerp(min(1.653,w/816,h/(rows===3?522:433)),1.517,follow):1+.033*song*show;
+ const aimX=secondary?lerp(cx,headX,follow):0;
+ const aimY=secondary?lerp(ground-rows*size-.51*size,fy-3-min(91,fly*247),follow):0;
+ const zoom=lerp(1,scale,focus);
+ const ax=aimX*focus,ay=aimY*focus;
+ const camera={...v};
+ if(focus>0){
+  const p=s.cast[0].parent,angle=v.angle*(1-focus);
+  camera.x=lerp(v.x,lerp(p.x,s.x,.411),focus*.68);
+  camera.y=lerp(v.y,lerp(p.y,s.y,.31),focus*.51);
+  camera.z=v.z*(1+focus*(secondary?.23:.594)*show);
+  camera.w=W/camera.z;camera.h=H/camera.z;
+  camera.angle=angle;camera.C=cos(angle);camera.S=sin(angle)
+ }
+ return {sec,after,back,enter,leave,focus,fade,n,upright,w,h,k,cx,fx,fy,ground,rows,count,size,song,beat,joy,fly,squash,headX,headY,fr,show,ax,ay,zoom,camera}
+}
+function inConcertFrame(F,p){
+ const v=F.camera,dx=p.x-v.x,dy=p.y-v.y,k=v.z/(F.k*F.zoom);
+ return {x:(dx*v.C-dy*v.S)*k+F.ax,y:(dx*v.S+dy*v.C)*k+F.ay}
+}
+function singingCloseup(r,v,t,secondary){
+ const s=r.serenade,F=flowerFrame(s,v,secondary),ink=s.ink;
+ const {fade,k,zoom,ax,ay,sec,back}=F;
+ if(fade<1)world(r,F.camera,t);
+ put(0,0,k*zoom);c.translate(-ax,-ay);
+ if(fade>0){
+  put();alpha(fade);
+  const backdrop={x:s.x+F.show*6*sin(sec*1.99),y:s.y+18*sin(sec),z:1,angle:0,C:1,S:0,w:F.w+2*abs(ax)+3,h:F.h+2*abs(ay)+3,follow:0};
+  skyline(backdrop,t+sec,ink);
+  flowerMeadow(s,F,t+sec);
+  pop()
+ }
+ const voice=s.voice,spoken=voice?(s.age-voice.at)*STEP:0;
+ const heard=manual||ghost?spoken:(r.calledAt??spoken);
+ if(sec>.085&&F.after<.909){
+  const origin=inConcertFrame(F,s),u=ramp(sec,.082,.608);
+  put();alpha(u);
+  reed(s,F,lerp(origin.x,F.headX,u),lerp(origin.y,F.headY,u),s.hang?'#253960':worldNo===3?'#581c32':'#243658');
+  pop()
+ }
+ if(sec>.068&&back>.048){
+  put();alpha(ramp(sec,.068,.237)*ramp(back,.048,.215));
+  concertChoir(r,s,F,t+sec,heard);
+  pop()
+ }
+ if(sec>.086&&F.after<1.48){
+  put();alpha(ramp(sec,.092,.172));
+  flowerStar(s,F,t+sec,heard);
+  pop()
+ }
+ if(fade>0)musicalSeeds(s,F);
+ pop()
+}
+// A little bank of the local hillside. The companions on the back terraces
+// are staggered so a tall hat never covers the next singer's eyes.
+function flowerMeadow(s,F,t){
+ const ink=s.ink,a=course?stockEarth[worldNo]:['#ff8007','#fb6205','#ff9c0a','#ffb029'];
+ const {cx,ground,w,h,ax,ay,focus,rows,size}=F;
+ const edge=w*.5+abs(ax)+175;
+ put(cx,ground+(1-focus)*94);
+ const sway=sin(t*1.78);
+ for(let j=-1;j<=1;j+=2){
+  const base=j*(F.upright?376:655)-cx;
+  fan(base,27,1.22,-j*.32+.048*sway,worldNo%5,ink[8],j);
+  fan(base-j*144,40,.78,-j*.54+.085*cos(t*2+j),3,ink[9],j);
+  put(base-j*14,-16,1,.054*sway);
+  for(let u=0;u<6;u++)printLeaf(0,0,156+33*sin(u*4.4),-(u*.35+.081)*j,ink[u%2?10:11]);
+  pop()
+ }
+ for(let i=rows-1;i>=0;i--){
+  const y=-i*size*2.213,half=size*1.045*Math.ceil((F.n-i)/rows);
+  const groundX=i===0?edge+abs(cx):half+size*.67;
+  if(i===0){
+   c.beginPath();c.moveTo(-groundX,84);
+   c.bezierCurveTo(-groundX*.42,-110,-448,54,0,0);
+   c.bezierCurveTo(383,-12,451,69,groundX,3);
+   c.lineTo(groundX,h+abs(ay)+42);c.lineTo(-groundX,h+abs(ay)+42);fill(a[0])
+  }else{
+   oval(0,y+size*1.8,groundX,size*1.86,i===1?a[2]:a[3]);
+   oval(0,y+size*2.64,groundX*.96,size*1.69,i===1?a[0]:a[2])
+  }
+ }
+ for(let i=-Math.ceil(edge/176)-3;i<=Math.ceil(edge/176)+3;i++){
+  const u=27*sin(i*5.257);
+  oval(i*176+u,159+cos(i*1.814)*26,67+u*.75,68-u*.351,a[(i%2===0)?1:2],u*.019);
+  oval(i*176+39,101+u,13,19,a[i%2===0?3:1],.33)
+ }
+ for(const j of [-1,1]){
+  const x=j*(F.upright?365:599)-cx;
+  for(let i=0;i<7;i++)plume(x+j*18,105,92+45*cos(i*9.25),-j*(i*.297+.026*sway),ink[9],1.092);
+  for(let i=0;i<3;i++){
+   const xx=x-(i*47-3)*j,yy=35+13*cos(i*2.371)+i*15;
+   blossom(xx,yy,30-i*5,i===0?ink[11]:ink[12],GOLD,5,.21*sway+i,.455)
+  }
+ }
+ pop()
+}
+function concertChoir(r,s,F,t,heard){
+ const {n,rows,size,cx,ground,sec,after,back,song,show}=F;
+ let index=0;
+ for(let row=0;row<rows;row++){
+  const count=Math.ceil((n-row)/rows),spread=size*2.093;
+  for(let j=0;j<count;j++){
+   const i=index++,actor=s.cast[i],m=actor.child,origin=actor.parent;
+   const col=Math.floor(count/2)+(j%2?-(j+1)/2:j/2);
+   const dx=(col-(count-1)*.5)*spread;
+   const edge=abs(dx)/(size*count);
+   const start=inConcertFrame(F,origin);
+   const dur=.496+.049*row+.026*cos(4.273*i);
+   const dt=sec-.083-.015*((i*3+row)%7);
+   const p=clamp(dt/dur),u=ramp(back,.036+.012*(i%6),.558+.012*(i%6)),join=smooth(p)*u;
+   const arc=sin(p*PI)*u+.59*sin(u*PI);
+   const cue=actor.lips=s.voice?.part==='choir'?lipSync(s.voice.key,heard,i,n>=3):null;
+   const mouth=cue?.open||0;
+   const time=sec-.627,phase=time*11.22+row*.56+dx*.0031;
+   const beat=sin(phase),rise=max(0,beat);
+   const answer=sin(PI*ramp(after,.159+.008*i,.686+.008*i));
+   const lookUp=ramp(after,.24,.917)*u;
+   const impact=max(0,dt-dur);
+   const hop=abs(sin(impact*16.2))*Math.exp(-5.7*impact);
+   const bounce=size*(.161*rise*song+.164*mouth+.43*hop+.317*answer)*show;
+   const baseX=cx+dx+(row%2===1&&count===F.count?size*.34:0);
+   const baseY=ground-size*(.976+row*2.213)+size*(.212*edge*edge-.051);
+   const k=join*(1+.062*mouth+.034*answer);
+   m.x=lerp(start.x,baseX,join)+join*(.058*size*cos(phase))*show+arc*show*35*sin(i*5.2);
+   m.y=lerp(start.y,baseY,join)-bounce*join-show*arc*(144+46*sin(i*7.92));
+   m.vy=-87*beat-100*mouth;m.r=size*lerp(.19,1,k);
+   m.angle=show*(.74*sin(i*3.94)*arc+.091*sin(phase*.56)*join)+.086+.076*lookUp;
+   m.stretch=clamp(.051+.058*beat*song-.118*mouth-.103*arc+.204*sin(impact*23)*Math.exp(-4.7*impact)-.113*answer,-.16,.235);
+   m.sway=.019*beat;m.life=t;m.look=F.upright?.48:.87;
+   if(join>.77)oval(baseX,baseY+size*.942,size*.77*(1-.38*mouth),size*.117,worldNo===3?'#311619':'#b63a1f68');
+  }
+ }
+ for(let i=n-1;i>=0;i--){
+  const m=s.cast[i].child;
+  const cue=s.cast[i].lips;
+  const laugh=after>.03&&after<.91&&sin(2.63*i+after*5)>-.6;
+  mascot(m,r,t,{free:true,win:true,variant:m.id,lips:cue||{open:laugh?.62:0,round:0},happy:laugh})
+ }
+}
+function musicMark(x,y,r,rot,col,paired){
+ put(x,y,r/24,rot);
+ if(paired)pict('music',0,0,24,col);
+ else{
+  path('M-5 12V-24C9-18 24-14 16 2Q14-7 2-8V10C1 28-23 25-21 14Q-19 6-5 9Z',col)
+ }
+ pop()
+}
+function musicalSeeds(s,F){
+ const {sec,after,headX,headY,fr}=F;
+ const colors=worldNo===3?['#fff7b5','#722b57','#eefcf0']:['#d32470','#174475','#ec4939'];
+ for(const [j,note] of s.notes.entries()){
+  const p=(sec-note.start)/note.span;
+  if(p<=0||p>=1||after>.27)continue;
+  const m=s.cast[note.index].child,u=smooth(p),arc=sin(p*PI);
+  const x=lerp(m.x+m.r*.41,headX-fr*(F.upright?.77:1.01),u)+arc*(F.upright?-136:28)*cos(j*3.17);
+  const y=lerp(m.y-m.r*.42,headY+(F.upright?fr*.694:7),u)-(F.upright?57:137+(j%3)*24)*arc;
+  const size=(21+6*sin(j*7.53))*ramp(p,0,.24)*ramp(p,1,.79);
+  if(size<.4)continue;
+  musicMark(x,y,size,.27*sin(p*5.61+j),colors[note.slot],j%3===1);
+  twinkle(x-size*.85,y+size*.86,size*.433,worldNo===3?GOLD:'#ff9a09')
+ }
+}
+function reed(s,F,x,y,col){
+ const {after,focus,fy,fx,ground}=F;
+ const fold=ramp(after,.506,.899);
+ if(fold===1)return;
+ const root=s.hang?min(-F.h*.5-60,fy-267):ground+29;
+ const a=s.hang?-1:1;
+ const base=fx+51+(!s.hang&&F.upright?179:0),tip=lerp(y,root,fold);
+ const d=tip-root,dx=x-base,wind=cos(4.31*F.sec);
+ put(base,root,1);
+ c.beginPath();c.moveTo(0,0);
+ c.bezierCurveTo(-94-a*wind*12,d*.416,89+dx+73*fold,d*.754,dx,d);
+ stroke(col,22*(1-fold));
+ for(let i=0;i<4;i++){
+  const q=.12+i*.145,b=1-q,side=i%2?1:-1;
+  const px=3*b*b*q*(-94-a*wind*12)+3*b*q*q*(89+dx+73*fold)+q**3*dx;
+  const py=3*b*b*q*d*.416+3*b*q*q*d*.754+q**3*d;
+  put(px,py,side*(1-fold),.057*wind+.133*sin(i*5+F.sec*4.6),a*(1-fold));
+  path('M-6 6C2-31 53-55 92-55Q71 10-6 6',s.hang?(i%2?'#144e78':'#368aa1'):s.ink[10+i%2]);
+  path('M3 1Q33-25 68-39Q43-31 1 5',col);pop()
+ }
+ pop()
+}
+function nectarWing(side,spread,sec,tint){
+ const flap=.43+.45*sin(sec*25.31);
+ put(side*56,-2,side*spread*.837,-side*(flap+.21),spread*(1.04-.112*flap));
+ path('M-5 5C14-18 36-49 75-47Q88-22 70-7C99-29 99-1 76 16Q41 38-5 5Z','#1a4c5f');
+ path('M1 3C23-8 34-39 70-42Q70-6 26 6Q66 3 85-14C87 12 55 28 1 3',tint);
+ path('M-1 6Q43-8 60-27Q47-7-1 6','#fff8c0');
+ pop()
+}
+function happyFloret(s,F,t,heard,x,y,r,rotation){
+ const {after,joy,song,sec,squash,fly}=F;
+ const purple=s.hang,edge=purple?'#643076':worldNo===3?'#581d39':'#253651';
+ const spread=ramp(after,.146,.467),flutter=sin(24*after);
+ const blush=ramp(sec,.69,2.29),wake=ramp(sec,.55,1.32);
+ const tip=ramp(after,.24,.51);
+ const bounce=1+.023*song*cos(sec*11.2)+.12*squash-.076*sin(PI*ramp(after,.514,.766));
+ put(x,y,r/83*bounce,rotation,r/83/bounce);
+ if(spread>0)for(let side of [-1,1])nectarWing(side,spread,sec,'#72d7af');
+ const count=purple?6:9;
+ const twist=purple?PI/6:t*.26;
+ const spin=twist+.11*song*sin(sec*4.1)+.31*spread+.39*fly;
+ put(0,0,1+.027*joy*flutter,spin);
+ rosette(0,0,83,edge,count,0,.35);
+ if(!purple)rosette(0,0,78,'#fa5064',count,0,.35);
+ for(let j=0;j<count;j++){
+  put(0,0,1,j*TAU/count+PI);
+  if(purple)path('M0 2C-33-42-25-76 0-76C22-76 34-51 0 2',j%2?'#da589c':'#a636a4');
+  else path('M-7-29Q-34-67 0-76Q30-70 8-29Z',j%2?'#ff6970':'#fa5061');
+  if(wake>0){
+   put(-5,-68,wake);
+   oval(0,0,3.45,7,purple?'#ffc8cc':'#ffc197',.72);
+   circle(9,-1,1.93,'#ffdeb5');pop()
+  }
+  pop()
+ }
+ pop();
+ circle(0,0,45,'#f6a125');circle(-.5,-2,42,'#ffd342');circle(-1,-4,38,'#ffdb4c');
+ put(-4*song+2*fly,-1+2*sin(sec*5));
+ const eyesClosed=sec<.62||after>-.01||abs(sec-1.963)<.068||abs(sec-2.526)<.063;
+ for(const side of [-1,1]){
+  put(side*17,-9,1);
+  if(after>-.01)path('M-7 3 Q-2-10 7 2',null,INK,4.35);
+  else if(eyesClosed)path('M-7-2 Q-1 8 7-2',null,INK,4.09);
+  else{
+   oval(-1,0,4.35,7.19,INK,-.069);
+   circle(-2.5,-3.2,1.64,MILK)
+  }
+  pop();
+  oval(26*side,7,4.92+4.43*blush,2.43+2.76*blush,'#ff7757',.13*side);
+  if(blush>.65)for(const i of [-1,1])line(26*side+2*i,5,26*side+2*i-1,8,'#ffbb7c',1.41)
+ }
+ const lip=s.voice?.part==='flower'?lipSync('choir',heard,0,false):null;
+ if(joy>.013){
+  const laugh=(lip?.open||0);
+  put(0,10,.48+.62*joy,.022*flutter,.24+.65*joy+.28*laugh);
+  path('M-14-6Q0-1 14-6C14 21-12 21-14-6',INK);
+  path('M-9 7Q0-1 9 7Q2 17-9 7','#ff5864');
+  pop()
+ }else if(wake<.52)oval(0,9,4,4+1.36*cos(t*7.441),INK);
+ else path('M-8 6Q0 16 8 6',null,INK,3.31);
+ pop();
+ if(tip>0){
+  for(const side of [-1,1]){
+   put(side*26,68,side*tip,side*.23*sin(sec*16.8),tip);
+   path('M-6 4Q5 9 2 17Q-1 23-12 21',null,edge,4.04);
+   oval(-10,20,7,4.8,edge);pop()
+  }
+ }
+ pop()
+}
+function happyPollen(s,F,x,y){
+ const {after,fly,upright,fx,fy,fr}=F;
+ if(after<-.09)return;
+ for(let i=0;i<13;i++){
+  const t=(after+.08-(i%4)*.041)/(.64+(i%5)*.09);
+  if(t<=0||t>=1)continue;
+  const q=ramp(t,0,.23)*ramp(t,1,.63);
+  const a=i*TAU/13+.192;
+  const px=x+sin(a)*(fr+14+96*t),py=y-cos(a)*(fr+13+t*80)-t*46;
+  if(i%3===1){
+   put(px,py,q*(i%2?1.26:.792),sin(a)*.33);
+   path('M0 15Q-23-1-15-11Q-8-20 0-8Q10-22 17-9Q21 0 0 15Z',worldNo===3?'#fff2b6':'#ef2359');
+   pop()
+  }else twinkle(px,py,(11+i%3*6)*q,i%2?MILK:'#ffb510',a)
+ }
+ if(fly>0)for(let i=0;i<12;i++){
+  const u=(after-.52-i*.044)/.64;
+  if(u<=0||u>=1)continue;
+  const r=(6+i%4*2)*sin(u*PI);
+  const X=fx+61*sin(18*i)+77*sin(6.285*i/12)-u*41,Y=fy+74-13*i-1.45*i*i+141*u;
+  if(i%4===2)musicMark(X,Y,r*1.72,.46*sin(i+u*6),s.ink[10],false);
+  else if(i%2)twinkle(X,Y,r*1.21,GOLD);
+  else oval(X,Y,r*.53,r*1.33,i%3?'#fb587c':MILK,i*8.39+u*5.3)
+ }
+}
+function flowerStar(s,F,t,heard){
+ const {after,sec,fly,headX,headY,fr}=F;
+ const origin=inConcertFrame(F,s),u=ramp(sec,.082,.608);
+ const x=lerp(origin.x,headX,u),y=lerp(origin.y,headY,u);
+ const radius=lerp((s.hang?67:83)*F.camera.z/(F.k*F.zoom),fr,u);
+ const rot=lerp(F.camera.angle+s.a,.128*sin(sec*3.93)-.137*F.song+.129*sin(after*12.75)*F.joy+.57*fly,u);
+ happyPollen(s,F,x,y);
+ happyFloret(s,F,t,heard,x,y,radius,rot)
+}
+
+
 // Only controller changes are stored. All galleries use the same Play instance
 // creation and deterministic clock as an actual run.
 function inputsFrom(line){
@@ -4464,12 +4845,12 @@ function setTape(n){
  tape=inputsFrom(DIRECTIONS[n-1]);bookmarks=SHOTS[n-1]
 }
 function viewShot(n){
- if(!film||!bookmarks[n])return;
- const now=bookmarks[n][1],muted=ghost;
+ if(!film||n!==6&&!bookmarks[n])return;
+ const now=n===6?[0,2998,4916,2377,2991,4041][worldNo]-144:bookmarks[n][1],muted=ghost;
  jukebox.quiet();ghost=true;
  try{
   newWorld();film={rate:1};enter('play');
-  for(let i=0;i<now;i++)advanceWorld(0)
+  while(run.tick<now)advanceWorld(0)
  }finally{ghost=muted}
  prevFrame=0;debt=0;ui.peek=0;pauseMusic(false);paint()
 }
@@ -4809,8 +5190,16 @@ function viewMain(){
 function advanceWorld(mask){
  if(ui.mode!=='play')return;
  const r=run;
+ if(r.serenade){
+  tickSerenade(r);pulse=0;
+  return
+ }
  if(film)mask=tape[r.tick]??0;
  r.step(mask);
+ if(r.flowerMark?.tick===r.tick){
+  beginSerenade(r);
+  ui.info=false;ui.tip='';ui.hintUntil=0;ui.toast='';ui.still=0;ui.assistX=r.lead.x
+ }
  if(r.album.dirty)commitAlbum(r,r.done);
  if(!r.done)for(const m of r.team)skinStep(m,STEP);
  lens.next(r);
@@ -4819,7 +5208,7 @@ function advanceWorld(mask){
   if(!manual){home();toast('回到出发点，按回车试试吧')}
   return
  }
- if(!r.done&&!film)assistInput(mask);
+ if(!r.done&&!film&&!r.serenade)assistInput(mask);
  if(r.done&&r.endTime>=7.86&&!manual){
   ui.mode='result';ui.tallyStart=sceneT;ui.tally=0;ui.focus=film?'go':'next';ui.hover='';ui.pad=false;
   resetInput()
@@ -4831,7 +5220,8 @@ function drawPanel(at,secondary=false){
  run.intro=title;
  const v=secondary?viewDetail():viewMain();
  put(W*.5,H*.5);
- world(run,v,t);
+ if(run.serenade)singingCloseup(run,v,t,secondary);
+ else world(run,v,t);
  pop();
  if(secondary)secondUI(t);
  else layerUI(t);
@@ -5044,7 +5434,7 @@ function titleUI(t){
  const oy=tall?min(H-min(H*.23,261),H*.5+303):H-141;
  const gap=tall?138:146;
  const special=ui.audition>=0;
- const label=special?'听'+bookmarks[ui.audition][0]:'开始游戏';
+ const label=ui.audition===6?'看花门合唱':special?'听'+bookmarks[ui.audition][0]:'开始游戏';
  pebble(special?'demo':'go',label,x-gap,oy,248,79,special?'music':'play',true,30);
  pebble(special?'go':'demo',special?'自己玩':'看示范',x+gap,oy+1,237,77,special?'play':'film',false,30);
  const gh=oy+(tall?min(137,H*.125):91);
@@ -5137,6 +5527,12 @@ function touchPads(){
  }
 }
 function atPlay(t){
+ if(run.serenade){
+  const size=tall?1.12:1,x=W-54*size-safeArea.r;
+  if(ui.touch||ui.peek>sceneT)buttonCoin('pause','pause',x,51*size,ui.touch?.71:.58,27*size);
+  else addTarget('pause',x,51*size,92*size,92*size,false);
+  return
+ }
  counter(run,t);
  if(run.done)return;
  if(!film&&(ui.touch||ui.mouse)&&!ui.pad)touchPads();
@@ -5170,7 +5566,7 @@ function layerUI(t){
  else if(ui.mode==='pause')pauseUI(t);
  else if(ui.mode==='result')parade(t);
  else atPlay(t);
- if(ui.toast&&ui.until>sceneT){
+ if(ui.toast&&ui.until>sceneT&&!run.serenade){
   const crowded=ui.mode==='play'&&!film&&run.team.length>1&&!ui.info;
   const y=crowded?(tall?H-452:H-198):H*.78;
   caption(ui.toast,W*.5,y,smooth((ui.until-sceneT)*4),23)
@@ -5407,7 +5803,7 @@ function activate(action){
  case 'home':home();syncURL();break;
  case 'resume':paused(false);break;
  case 'pause':paused(true);break;
- case 'info':ui.info=!ui.info;ui.hintUntil=0;break;
+ case 'info':if(run.serenade)break;ui.info=!ui.info;ui.hintUntil=0;break;
  case 'take':if(run.done)start(false);else takeOver();break;
  case 'sound':
   prefs.mute=!prefs.mute;jukebox.setVolumes();
@@ -5653,6 +6049,13 @@ function useDock(){
 }
 
 function visitOpening(){
+ const concert=/^#flower([1-5])?$/.exec(location.hash);
+ if(concert){
+  configure(+(concert[1]||1));setTape(worldNo);home();
+  ui.audition=6;ui.focus='demo';ui.hover='';ui.pad=false;
+  document.title=TITLE+' · '+roster[worldNo].id+' 花门合唱';
+  return
+ }
  const a=/^#(?:(play|demo))?([1-5])(?:-1)?$/.exec(location.hash);
  if(a){
   configure(+a[2]);setTape(worldNo);ui.audition=-1;
@@ -5675,7 +6078,7 @@ function boot(){
   useDock();sizeDisplay();initInput();setTape(1);newWorld();
   ui.ready=true;
   visitOpening();
-  addEventListener('hashchange',visitOpening);
+  addEventListener('hashchange',()=>{visitOpening();paint()});
   msg.hidden=true;paint();
   requestAnimationFrame(liveFrame)
  }catch(e){

@@ -4605,17 +4605,29 @@ function flowerMeadow(s,F,t){
   pop()
  }
  for(let i=rows-1;i>=0;i--){
-  const y=-i*size*2.213,half=size*1.045*Math.ceil((F.n-i)/rows);
-  const groundX=i===0?edge+abs(cx):half+size*.67;
-  if(i===0){
-   c.beginPath();c.moveTo(-groundX,84);
-   c.bezierCurveTo(-groundX*.42,-110,-448,54,0,0);
-   c.bezierCurveTo(383,-12,451,69,groundX,3);
-   c.lineTo(groundX,h+abs(ay)+42);c.lineTo(-groundX,h+abs(ay)+42);fill(a[0])
+  // Match the same arch as the feet. The top edge always extends
+  // past both ends of the flattened contact shadows, including solo rows.
+  const {count,offset,baseline}=concertRow(F,i);
+  const half=count*size*1.047,pad=half+size*.57,far=edge+abs(cx);
+  put(offset,baseline);
+  c.beginPath();
+  if(i){
+   c.moveTo(-pad,size*2.62);
+   c.bezierCurveTo(-pad,size*1.09,-pad,size*.04,-half,-size*.076)
   }else{
-   oval(0,y+size*1.8,groundX,size*1.86,i===1?a[2]:a[3]);
-   oval(0,y+size*2.64,groundX*.96,size*1.69,i===1?a[0]:a[2])
+   c.moveTo(-far,59);
+   c.bezierCurveTo(-far*.74,-117,-half-113,18,-half,-size*.076)
   }
+  c.quadraticCurveTo(0,-size*.536,half,-size*.076);
+  if(i){
+   c.bezierCurveTo(pad,size*.04,pad,size*.91,pad,size*2.62);
+   c.lineTo(-pad,size*2.62);fill(a[i+1]);
+   oval(0,size*2.27,pad*.981,size*1.823,a[i])
+  }else{
+   c.bezierCurveTo(half+141,9,far*.66,68,far,4);
+   c.lineTo(far,h+abs(ay)+42);c.lineTo(-far,h+abs(ay)+42);fill(a[0])
+  }
+  pop()
  }
  for(let i=-Math.ceil(edge/176)-3;i<=Math.ceil(edge/176)+3;i++){
   const u=27*sin(i*5.257);
@@ -4632,11 +4644,16 @@ function flowerMeadow(s,F,t){
  }
  pop()
 }
+function concertRow(F,row){
+ const count=Math.ceil((F.n-row)/F.rows);
+ const offset=row%2===1&&count===F.count?F.size*.34:0;
+ return {count,offset,baseline:-row*F.size*2.213}
+}
 function concertChoir(r,s,F,t,heard){
  const {n,rows,size,cx,ground,sec,after,back,song,show}=F;
  let index=0;
  for(let row=0;row<rows;row++){
-  const count=Math.ceil((n-row)/rows),spread=size*2.093;
+  const {count,offset,baseline}=concertRow(F,row),spread=size*2.093;
   for(let j=0;j<count;j++){
    const i=index++,actor=s.cast[i],m=actor.child,origin=actor.parent;
    const col=Math.floor(count/2)+(j%2?-(j+1)/2:j/2);
@@ -4656,8 +4673,8 @@ function concertChoir(r,s,F,t,heard){
    const impact=max(0,dt-dur);
    const hop=abs(sin(impact*16.2))*Math.exp(-5.7*impact);
    const bounce=size*(.161*rise*song+.164*mouth+.43*hop+.317*answer)*show;
-   const baseX=cx+dx+(row%2===1&&count===F.count?size*.34:0);
-   const baseY=ground-size*(.976+row*2.213)+size*(.212*edge*edge-.051);
+   const baseX=cx+dx+offset;
+   const baseY=ground+baseline+size*(.212*edge*edge-1.027);
    const k=join*(1+.062*mouth+.034*answer);
    m.x=lerp(start.x,baseX,join)+join*(.058*size*cos(phase))*show+arc*show*35*sin(i*5.2);
    m.y=lerp(start.y,baseY,join)-bounce*join-show*arc*(144+46*sin(i*7.92));
@@ -4665,7 +4682,10 @@ function concertChoir(r,s,F,t,heard){
    m.angle=show*(.74*sin(i*3.94)*arc+.091*sin(phase*.56)*join)+.086+.076*lookUp;
    m.stretch=clamp(.051+.058*beat*song-.118*mouth-.103*arc+.204*sin(impact*23)*Math.exp(-4.7*impact)-.113*answer,-.16,.235);
    m.sway=.019*beat;m.life=t;m.look=F.upright?.48:.87;
-   if(join>.77)oval(baseX,baseY+size*.942,size*.77*(1-.38*mouth),size*.117,worldNo===3?'#311619':'#b63a1f68');
+   if(join>.77){
+    put();alpha(ramp(join,.77,1)*F.fade);
+    oval(baseX,baseY+size*.942+(1-F.focus)*94,size*.77*(1-.38*mouth),size*.117,worldNo===3?'#311619':'#b63a1f68');pop()
+   }
   }
  }
  for(let i=n-1;i>=0;i--){

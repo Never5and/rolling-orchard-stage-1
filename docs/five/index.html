@@ -8366,7 +8366,7 @@ function buttonCoin(key,ico,x,y,a=1,k=27){
 
 function promptGuide(x,y,s=24,ink=INK){
  const arr=ui.pad?['L1 / R1  倾斜','A  跳跃','B  轻按分裂  按住合体  松手保留']:
-  ui.touch?['左右边缘倾斜','↑  跳跃','双圆键  轻按分裂  按住合体  松手保留']:['← →  倾斜','空格  跳跃','X  轻按分裂  按住合体  松手保留'];
+  ui.touch?[wide||CarArcade.paired?'左右键倾斜':'左右边缘倾斜','↑  跳跃','双圆键  轻按分裂  按住合体  松手保留']:['← →  倾斜','空格  跳跃','X  轻按分裂  按住合体  松手保留'];
  if(ui.pad&&CarArcade.ps){arr[1]='×  跳跃';arr[2]='○  轻按分裂  按住合体  松手保留'}
  if(tall){
   text(arr[0]+'      '+arr[1],x,y-21,s,ink);text(arr[2],x,y+26,s,ink)
@@ -8467,13 +8467,20 @@ function pauseUI(t){
  }
 }
 function touchPads(){
- const a=touchMap(),u=run.time,fade=u<2.57?.69:ui.touch?.388:.155;
+ const a=touchMap(),u=run.time,grouped=wide||dual||CarArcade.paired;
+ const fade=grouped?(u<2.57?.83:ui.touch?.71:.53):u<2.57?.69:ui.touch?.388:.155;
  for(const key of ['left','right','split','jump']){
   const {x,y,r}=a[key];
   const press=buttonDown(key);
   put(x,y,(press?.91:1)*r/46);alpha(press?.94:fade);
-  oval(0,0,46,46,press?'#fffdf9':'#fffbe9');
-  bubbleIcon(key,0,0,26.5,'#0f3454');
+  if(grouped){
+   const fill=key==='jump'?'#ed3c44':key==='split'?'#ffce37':'#fffdf4';
+   circle(0,0,46,press?'#252246':fill,key==='left'||key==='right'?'#252246':'#fffdf4',3);
+   bubbleIcon(key,0,0,26.5,press||key==='jump'?'#fffdf4':'#252246')
+  }else{
+   oval(0,0,46,46,press?'#fffdf9':'#fffbe9');
+   bubbleIcon(key,0,0,26.5,'#0f3454')
+  }
   pop()
  }
 }
@@ -8487,7 +8494,7 @@ function atPlay(t){
  counter(run,t);
  if(run.duel&&!ui.info&&!run.done)fightHud(run);
  if(run.done)return;
- if(!film&&(ui.touch||ui.mouse)&&!ui.pad)touchPads();
+ if(!film&&(wide||CarArcade.paired||ui.touch||ui.mouse)&&!ui.pad)touchPads();
  bondGuide();
  const scale=tall?1.12:1;
  const right=W-54*scale-safeArea.r;
@@ -8617,7 +8624,12 @@ function bondGuide(){
  const lead=run.bond&&run.team.includes(run.bond)?run.bond:run.lead;
  if(!run.joining&&run.time-run.markAt>1.38&&!((pressed.size>0)&&buttonDown('split')))return;
  const k=tall?1.18:1.04;
- put(W*.5,H-(tall?min(H*.3,349):run.duel?116+max(0,safeArea.b-32):99),k,0);alpha(.94);
+ let x=W*.5;
+ if(wide||dual||CarArcade.paired){
+  const jump=touchMap().jump;
+  x=max(x,jump.x+1.5*jump.r+121*k+20)
+ }
+ put(x,H-(tall?min(H*.3,349):run.duel?116+max(0,safeArea.b-32):99),k,0);alpha(.94);
  round(-121,-21,242,42,19,'#30284a');
  const n=lead.n;
  text('已合 '+n+' / '+run.total,-46,0,20,PAPER);
@@ -8861,6 +8873,21 @@ function controlBits(){
 }
 function touchMap(){
  const k=tall?1.34:small?1.17:1.03;
+ if(wide||dual||CarArcade.paired){
+  // Coordinates are local to the primary panel. In panorama the same seat
+  // still owns the controls, even after swapping the primary camera.
+  const half=wide&&!dual,pane=half?W*.5:W;
+  const inset=safeArea.l,origin=(half&&prefs.swap?pane:0)+inset;
+  const room=pane*.5-inset-16;
+  const compact=room<445;
+  const r=min(50*k,room/(compact?5.36:10.58));
+  const x=origin+1.67*r,y=H-1.82*r-max(0,safeArea.b-30);
+  const right=x+2.42*r;
+  const sx=compact?x:right+2.81*r,jx=compact?right:sx+2.48*r;
+  const sy=compact?y-2.56*r:y-.06*r;
+  return {left:{x,y,r},right:{x:right,y,r},split:{x:sx,y:sy,r},
+   jump:{x:jx,y:sy-(compact?0:.30*r),r:r*1.095}}
+ }
  const gap=tall?147:126*k;
  const a=min(W*.206,87*k+max(0,max(safeArea.l,safeArea.r)-42));
  const y=H-(tall?188:88*k+max(0,safeArea.b-32)),r=50*k;

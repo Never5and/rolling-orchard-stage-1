@@ -921,7 +921,11 @@ function attitude(p,step,weight){
 function jumpFor(p,weight,lean){
  const boost=clamp(284-abs(p.vx),40,190);
  p.vx=clamp(p.vx+boost*lean*.83+p.nx*(p.ny<-.32?23:51),-541,541);
- if(lean*p.vx<107&&lean&&p.ny<-.35)p.vx=lean*max(107,155-weight*28);
+ // A small correction should not cancel the momentum of a rolling jump.
+ const strength=abs(lean);
+ if(strength&&Math.sign(lean)*p.vx<107*strength&&p.ny<-.35){
+  p.vx=(1-strength)*p.vx+lean*max(107,155-weight*28)
+ }
  p.vy=min(-848+76*weight,p.vy-640+40*weight);
  p.contact=p.landed=0;p.hold=0;p.jump=1.25;p.air=.115;p.lastGround=0;p.ds=min(-3.48,p.ds);
  p.dtwist+=lean*1.24;p.dw+=lean*1.66;p.spin*=.67;p.extra=.19;
@@ -1187,7 +1191,7 @@ class Play {
   }
   p.angle+=clamp(p.spin,-15,15)*STEP;
  }
- step(mask=0){
+ step(mask=0,axis=0){
   if(this.done){
    this.time+=STEP;this.endTime=this.time-this.finish;this.tilt=damp(this.tilt,0,3.5,STEP);
    this.tick++;return
@@ -1196,7 +1200,7 @@ class Play {
   while(this.events.length>0&&this.time-this.events[0].t>1.44)this.events.shift();
   const rise=mask&~this.input;
   this.input=mask;
-  const lean=Number(!!(mask&RIGHT))-Number(!!(mask&LEFT));
+  const lean=mask&(LEFT|RIGHT)?Number(!!(mask&RIGHT))-Number(!!(mask&LEFT)):axis;
   this.lean=damp(this.lean,lean,18,STEP);
   this.tilt=damp(this.tilt,.409*this.lean,7.24,STEP);
   if(course)animateProps(this);
@@ -1276,7 +1280,7 @@ class Play {
   if(!course&&this.wind&&(this.wind>2.34||this.team.every(m=>m.y<1263))){
    this.wind=0;this.windAt=this.time;
    for(const m of this.team){
-    const dir=lean||1;
+    const dir=lean<-.04?-1:1;
     m.vy=min(-626,m.vy*.62);
     m.vx=dir*(388+sin(m.id*.86)*52);
     m.buoy=1.16
@@ -8003,8 +8007,9 @@ function resultsBox(a){
 
 const TITLE='Lico Rico理克理克';
 const prefs={mute:false,effect:.91,music:.653,swap:false,panoramic:false,reduced:false};
+const touchDevice=navigator.maxTouchPoints>0||('ontouchstart' in window&&matchMedia('(any-pointer: coarse)').matches);
 const ui={mode:'ready',ready:false,focus:'go',hover:'',pad:false,
- touch:navigator.maxTouchPoints>0,toast:'',until:0,assist:'',hintAt:0,hintUntil:0,
+ touch:touchDevice,toast:'',until:0,assist:'',hintAt:0,hintUntil:0,
  audition:-1,skip:false,pausedAt:0,assistX:0,still:0,tip:'',peak:-1,trail:false,info:false};
 let run,lens,film=null,detail,sceneT=0,frontT=0;
 let W=1280,H=720,totalW=1280,scale=1,pixel=1,dual=false,wide=false,tall=false,small=false;
@@ -8043,7 +8048,7 @@ function sizeDisplay(){
  const w=max(1,innerWidth),h=max(1,innerHeight),ratio=w/h;
  const hadDetail=dual;
  wide=ratio>=2.55;dual=wide&&!prefs.panoramic;
- portable=!wide&&navigator.maxTouchPoints>0&&min(w,h)<820;
+ portable=!wide&&touchDevice&&min(w,h)<820;
  if(!hadDetail&&dual&&detail&&run)trackDetail(true);
  const pw=w/(dual?2:1);
  const panel=pw/h;
@@ -8148,7 +8153,7 @@ function advanceWorld(mask){
   return
  }
  if(film)mask=tape[r.tick]??0;
- r.step(mask);
+ r.step(mask,film||manual?0:phoneTilt.value);
  if(r.flowerMark?.tick===r.tick){
   beginSerenade(r);
   ui.info=false;ui.tip='';ui.hintUntil=0;ui.toast='';ui.still=0;ui.assistX=r.lead.x
@@ -8239,7 +8244,8 @@ function liveFrame(now){
  prevFrame=now;
  monitorFrames(dt);
  sceneT+=dt;
- pollPad();
+ phoneTilt.frame(dt);
+ if(!phoneTilt.openNow)pollPad();
  if(ui.mode==='ready'||ui.mode==='atlas')frontT+=dt;
  if(ui.mode==='play'&&!CarArcade.blocked){
   debt+=dt*(film?.rate||1);
@@ -8262,6 +8268,330 @@ function liveFrame(now){
  }
  paint()
 }
+
+// Phone controls. Project the gravity vector onto the display's right edge.
+// The game can still run without sensors, permission or persistent storage.
+const phoneTilt=(()=>{
+ const DEG=PI/180,storeKey='lico-rico/tilt-strength/v1';
+ let level=1;
+ try{
+  const saved=localStorage.getItem(storeKey);
+  if(saved==='0'||saved==='2')level=+saved
+ }catch{}
+ let enabled=false,waiting=false,request=0,opened=false,error='';
+ let listening=false,mode=-1,source='',zero=null,lastAngle=0,axis=0;
+ let warm=0,until=0,validAt=-1,stableAt=-1,average=0,polarity=0,angleAt=-1,heartbeat=false;
+ let box,view,note,go,reset,off,options,previousFocus,shown='';
+ const available=()=>touchDevice&&!wide&&!CarArcade.paired;
+ const now=()=>performance.now();
+ function orientation(){
+  const angle=screen.orientation?.angle;
+  const a=Number.isFinite(angle)?angle:Number.isFinite(window.orientation)?window.orientation:innerWidth>innerHeight?90:0;
+  return ((Math.round(a/90)%4)+4)%4
+ }
+ function across(x,y){
+  return mode===1?-y:mode===3?y:mode===2?-x:x
+ }
+ function angleEvent(e){
+  if(!Number.isFinite(e.beta)||!Number.isFinite(e.gamma)||abs(e.beta)>180||abs(e.gamma)>90){
+   if(source==='angle')source='missing';
+   return
+  }
+  angleAt=now();
+  const b=e.beta*DEG,g=e.gamma*DEG;
+  // Euler angles wrap near vertical. The projection stays continuous there.
+  measure(-across(-cos(b)*sin(g),sin(b)),'angle')
+ }
+ function motionEvent(e){
+  const a=e.accelerationIncludingGravity;
+  if(!a||!Number.isFinite(a.x)||!Number.isFinite(a.y)||!Number.isFinite(a.z))return;
+  const n=Math.hypot(a.x,a.y,a.z);
+  if(!((n>5&&n<15)||(n>.65&&n<1.4)))return;
+  heartbeat=true;
+  // Some engines expose gravity and others the opposite support force.
+  if(!polarity){
+   const up=across(a.y,-a.x);
+   polarity=(abs(a.z)>abs(up)?a.z:up)<0?-1:1
+  }
+  const component=-polarity*across(a.x,a.y)/n;
+  if(source==='angle'){
+   // An angle may be sent only on change. Use gravity as a heartbeat
+   // or take it over if an embedded browser reports a frozen angle.
+   validAt=now();
+   if(validAt-angleAt<330||abs(component-sin(lastAngle*DEG))<.055)return
+  }
+  measure(component,'gravity')
+ }
+ function measure(component,type){
+  if(!listening||!Number.isFinite(component))return;
+  const t=now(),a=Math.asin(clamp(component,-1,1))/DEG;
+  if(source!==type){
+   if(source&&zero===null)stableAt=-1;
+   source=type
+  }
+  validAt=t;lastAngle=a;
+  if(zero!==null)return;
+  if(stableAt<0||abs(a-average)>2.8){
+   stableAt=max(t,warm);average=a
+  }else average=lerp(average,a,.24)
+ }
+ function center(delay=0){
+  zero=null;axis=0;stableAt=-1;validAt=-1;polarity=0;source='';heartbeat=false;
+  warm=now()+delay;until=warm+3800;
+  refresh()
+ }
+ function connect(){
+  listening=true;validAt=-1;source='';polarity=0;axis=0;heartbeat=false;
+  until=now()+3100;
+  addEventListener('deviceorientation',angleEvent);
+  addEventListener('devicemotion',motionEvent)
+ }
+ function disconnect(){
+  if(listening){
+   removeEventListener('deviceorientation',angleEvent);
+   removeEventListener('devicemotion',motionEvent);
+   listening=false
+  }
+  validAt=-1;stableAt=-1;axis=0
+ }
+ function turnOff(reason=''){
+  ++request;enabled=waiting=false;disconnect();zero=null;error=reason;
+  if(reason&&!opened)toast('体感中断，已切回触屏',2.6);
+  refresh()
+ }
+ async function enable(){
+  if(waiting)return;
+  if(window.isSecureContext===false){turnOff('请用安全连接打开游戏，或继续用触屏。');return}
+  const O=window.DeviceOrientationEvent,M=window.DeviceMotionEvent;
+  if(!O&&!M&&!('ondeviceorientation' in window)&&!('ondevicemotion' in window)){
+   turnOff('这个浏览器不支持体感，仍可用触屏。');return
+  }
+  const ticket=++request;
+  error='';waiting=true;refresh();
+  try{
+   // Keep the permission call in the original click, including on iOS.
+   const api=typeof O?.requestPermission==='function'?O:typeof M?.requestPermission==='function'?M:null;
+   const answer=api?await api.requestPermission():'granted';
+   if(ticket!==request)return;
+   if(answer!=='granted'){turnOff('未获授权，可在浏览器中允许运动与方向访问。');return}
+   waiting=false;enabled=true;mode=orientation();center();sync()
+  }catch{
+   if(ticket===request)turnOff('无法使用体感，请检查浏览器的运动权限。')
+  }
+ }
+ function sync(){
+  if(!enabled)return;
+  const dir=orientation();
+  if(dir!==mode){
+   mode=dir;center(240);
+   if(!opened&&ui.mode==='play'&&!film)toast('握稳手机，自动校准中',.94)
+  }
+  const want=available()&&!document.hidden&&(opened||ui.mode==='play'&&!film&&!run.done&&!run.serenade&&!CarArcade.blocked);
+  if(!want){if(listening)disconnect();return}
+  if(!listening)connect()
+ }
+ function frame(dt){
+  if(opened&&(!available()||ui.mode!=='ready'&&ui.mode!=='pause'))dismiss();
+  if(enabled){
+   sync();
+   if(listening){
+    const t=now();
+    // Orientation-only browsers publish changes, not repeated poses. Keep
+    // their last reading until a new pose, a null reading or suspension.
+    const age=validAt>=0&&(heartbeat||source!=='angle')?t-validAt:0;
+    if((validAt<0&&t>until)||age>3200){
+     turnOff('没有收到体感数据，请检查权限或改用触屏。')
+    }else if(zero===null){
+     if(stableAt>=0&&t-stableAt>=410){
+      zero=average;axis=0;refresh()
+     }else if(t>until)turnOff('校准时请握稳手机，再试一次。')
+    }else{
+     const d=lastAngle-zero,dead=source==='gravity'?3.2:2.4;
+     const f=clamp((abs(d)-dead)/([24,17,12][level]-dead));
+     const signal=Math.sign(d)*f*(.73+.27*f);
+     if(validAt<0||age>900)axis=0;
+     else axis=damp(axis,signal,source==='gravity'?13:25,dt);
+     if(!signal&&abs(axis)<.015)axis=0;
+     if(abs(signal)===1&&abs(axis-signal)<.005)axis=signal
+    }
+   }
+  }
+  if(opened)drawPreview()
+ }
+ function install(){
+  document.addEventListener('visibilitychange',()=>{
+   if(!enabled)return;
+   if(document.hidden)disconnect();
+   else center(180)
+  });
+  addEventListener('pagehide',disconnect);
+  addEventListener('pageshow',e=>{if(e.persisted&&enabled)center(180)})
+ }
+ function entry(){
+  if(!available())return;
+  const k=tall?1.075:1;
+  const x=tall?(cover.stack?W*.5:108):W-safeArea.r-110;
+  const y=tall?cover.tools:cover.inset+(W<1276+2*safeArea.r?219:136);
+  const hot=hovered('motion'),ink=enabled?'#fffef3':INK;
+  put(x,y,k,-.023);
+  round(-81,-29,162,58,29,hot?'#ffce37':enabled?'#008572':'#fffef4');
+  const fg=hot?INK:ink;
+  put(-44,0,1,.26);
+  round(-10,-16,20,32,4,null,fg,3.2);
+  line(-2,11,2,11,fg,2.6);
+  path('M-19-6Q-22 0-19 6M19-6Q22 0 19 6',null,fg,3.1);
+  pop();
+  text(enabled?'体感开':'体感',18,0,enabled?22:25,fg);
+  addTarget('motion',0,0,172,74);
+  pop()
+ }
+ function build(){
+  box=document.createElement('dialog');box.id='tilt-box';
+  box.setAttribute('aria-labelledby','tilt-heading');
+  box.setAttribute('aria-describedby','tilt-status');
+  box.innerHTML=`
+<style>
+#tilt-box{position:fixed;inset:0;z-index:2147483630;margin:auto;outline:none;color:#282347;background:#fffdf4;border:0;border-radius:36px 30px 39px 33px;padding:19px 20px 21px;width:min(386px,calc(100vw - 26px));max-width:none;max-height:calc(100% - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px) - 16px);overflow:auto;overscroll-behavior:contain;font:bold 15px "Microsoft YaHei UI","PingFang SC",system-ui,sans-serif;text-align:center;box-shadow:0 6px 0 #30224a30;touch-action:pan-y}
+#tilt-box:not([open]),#tilt-box [hidden]{display:none!important}
+#tilt-box::backdrop{background:#20193685}
+#tilt-box.open-fallback{box-shadow:0 0 0 200vmax #20193685}
+#tilt-box header,#tilt-box footer,#tilt-box .response{display:flex;align-items:center;gap:6px}
+#tilt-box header{justify-content:space-between;padding-left:3px}
+#tilt-box h2{display:flex;align-items:center;gap:9px;margin:0;font-size:23px;line-height:1.3;font-weight:900;letter-spacing:1px}
+#tilt-box h2 i{width:20px;height:20px;display:inline-block;background:#fa4055;border-radius:48% 45% 43% 46%;position:relative;transform:rotate(-10deg)}
+#tilt-box h2 i:before{content:"";position:absolute;left:12px;top:-6px;background:#008572;width:10px;height:6px;border-radius:100% 0}
+#tilt-box button{font:inherit;cursor:pointer;border:0;color:inherit;background:transparent;padding:0;min-height:42px;outline-offset:2px;border-radius:22px;touch-action:manipulation;-webkit-appearance:none}
+#tilt-box button:focus-visible{outline:3px solid #269c96;outline-offset:-3px}
+#tilt-box button:active{transform:scale(.96)}
+#tilt-box button:disabled{opacity:.72;cursor:wait}
+#tilt-box button.close{width:38px;min-height:38px;background:#f3eddf;display:grid;place-items:center;border-radius:52%}
+#tilt-box canvas{width:100%;height:105px;display:block;margin:8px 0 0;border-radius:20px}
+#tilt-box output{display:block;line-height:1.46;font-size:14px;min-height:1.5em;margin:10px 0 14px;color:#454060}
+#tilt-box output.alert{color:#ae2443}
+#tilt-box .response strong{font-size:14px;margin-right:6px}
+#tilt-box .response button{background:#eeeade;font-size:14px;flex:1;min-height:38px}
+#tilt-box .response button[aria-pressed=true]{background:#007e72;color:white}
+#tilt-box footer{margin-top:17px}
+#tilt-box footer button{flex:1;font-size:15px}
+#tilt-box button.main{background:#35224c;color:white;min-height:47px;font-size:17px;flex:1.22;border-radius:26px 21px 24px 19px;letter-spacing:1px}
+#tilt-box button.recenter{background:#ffdc65;color:#342343}
+#tilt-box button.stop{color:#ac334a}
+@media(max-height:460px){
+ #tilt-box{padding:10px 18px 13px;width:min(425px,85vw);border-radius:25px}
+ #tilt-box h2{font-size:20px}
+ #tilt-box canvas{height:clamp(55px,23vh,96px);margin-top:2px}
+ #tilt-box output{margin:5px 0 7px;font-size:13px}
+ #tilt-box footer{margin-top:9px}
+ #tilt-box button.main{min-height:42px}
+ #tilt-box .response button{min-height:34px}
+}
+</style>
+<header><h2 id="tilt-heading"><i></i>体感操控</h2>
+<button class="close" aria-label="关闭设置"><svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 4L16 16M4 16L16 4" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg></button></header>
+<canvas width="740" height="224" aria-label="左右倾斜预览"></canvas>
+<output id="tilt-status" role="status" aria-live="polite"></output>
+<div class="response" role="group" aria-label="灵敏度"><strong>灵敏度</strong><button>舒缓</button><button>标准</button><button>灵敏</button></div>
+<footer><button class="stop">关闭体感</button><button class="recenter">重新校准</button><button class="main">开启体感</button></footer>`;
+  const find=s=>box.querySelector(s);
+  go=find('.main');reset=find('.recenter');off=find('.stop');
+  note=find('output');view=find('canvas');options=Array.from(box.querySelectorAll('.response button'));
+  options.forEach((b,i)=>b.onclick=()=>{
+   level=i;try{localStorage.setItem(storeKey,String(i))}catch{}
+   refresh()
+  });
+  find('.close').onclick=dismiss;
+  go.onclick=()=>{if(enabled)dismiss();else enable()};
+  reset.onclick=()=>center();
+  off.onclick=()=>{turnOff();dismiss()};
+  box.addEventListener('cancel',e=>{e.preventDefault();dismiss()});
+  box.addEventListener('keydown',e=>{
+   if(e.key==='Escape'){e.preventDefault();e.stopPropagation();dismiss()}
+  });
+  // Ignore the click synthesized after the canvas opened this dialog on touch.
+  let press=null;
+  box.addEventListener('click',e=>{
+   if(e.detail&&!press)e.stopImmediatePropagation();
+   press=null
+  },true);
+  box.addEventListener('pointerdown',e=>{
+   press=e.target;
+   if(e.target!==box)return;
+   const b=box.getBoundingClientRect();
+   if(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom){press=null;dismiss()}
+  });
+  document.body.appendChild(box)
+ }
+ function refresh(){
+  if(!opened)return;
+  const centering=enabled&&zero===null;
+  note.textContent=error||(waiting?'请在系统提示中允许运动与方向访问。':centering?'保持平时的握姿，稍等一下…':enabled?'左右倾斜试试，回到刚才的握姿就能回正。':'握稳手机，开启后左右倾斜就能滚动。');
+  note.classList.toggle('alert',!!error);
+  options.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===level)));
+  go.disabled=waiting||centering;
+  go.textContent=waiting?'等待授权…':centering?'正在校准…':enabled?'完成':error?'再试一次':'开启体感';
+  reset.hidden=!enabled||centering;off.hidden=!enabled;
+  shown=''
+ }
+ function open(){
+  if(!available()||opened)return;
+  if(!box)build();
+  previousFocus=document.activeElement;
+  opened=true;error='';resetInput();
+  refresh();
+  if(typeof box.showModal==='function')box.showModal();
+  else{box.classList.add('open-fallback');box.setAttribute('open','')}
+  sync();drawPreview()
+ }
+ function dismiss(){
+  if(!opened)return;
+  opened=false;
+  if(waiting||zero===null&&enabled)turnOff();
+  disconnect();
+  if(typeof box.close==='function')box.close();
+  else box.removeAttribute('open');
+  previousFocus?.focus?.({preventScroll:true});
+  ui.hover='';resetInput()
+ }
+ function drawPreview(){
+  const v=enabled&&zero!==null?axis:0;
+  const key=Math.round(v*140)+'/'+floor(view.clientWidth)+'/'+floor(view.clientHeight);
+  if(key===shown)return;
+  shown=key;
+  const width=371,height=width*view.clientHeight/max(1,view.clientWidth);
+  if(height<1)return;
+  withPen(view,()=>{
+   c.setTransform(view.width/width,0,0,view.height/height,0,0);
+   rect(0,0,width,height,'#d3efed');
+   const scale=min(1,height/107);
+   put(width*.5,height*.5);
+   for(let i of [-1,1]){
+    oval(165*i,43*scale,67,53*scale,'#93cecf');
+    oval(131*i,62*scale,66,50*scale,'#68a8ac')
+   }
+   twinkle(-127,-26*scale,8*scale,'#fffdf4',.3);
+   twinkle(140,-29*scale,6*scale,'#fffdf4',-.2);
+   put(0,27*scale,1,v*.145*scale);
+   rect(-240,0,480,100,'#ff8b0c');
+   for(let i of [-1,1])circle(i*64,48*scale,39*scale,'#ffaf13');
+   put(113*v,-24*scale,.83*scale,v*.32);
+   const p={...run.lead,x:0,y:0,r:R,n:1,id:0,vx:0,vy:0,angle:0,sway:0,look:v,stretch:0,dy:0,contact:0,pressed:0,skin:null};
+   mascot(p,run,0,{free:true,icon:true,variant:0});
+   pop();pop();
+   for(const i of [-1,1]){
+    const hot=i*v>.05;
+    circle(i*157,0,15,hot?'#008572':'#fffef4');
+    bubbleIcon(i<0?'left':'right',i*157,0,10,hot?'#fffef4':INK)
+   }
+   pop()
+  })
+ }
+ return {install,open,entry,frame,available,
+  get openNow(){return opened},
+  get active(){return enabled&&available()},
+  get value(){return enabled&&listening&&zero!==null&&!opened?axis:0}
+ }
+})();
+
 
 // Brush lettering for the little player counter. No font or texture needs
 // to be fetched, including when the HTML is opened offline in a car.
@@ -8374,7 +8704,7 @@ function buttonCoin(key,ico,x,y,a=1,k=27){
 
 function promptGuide(x,y,s=24,ink=INK){
  const arr=ui.pad?['L1 / R1  倾斜','A  跳跃','B  轻按分裂  按住合体  松手保留']:
-  ui.touch?[wide||CarArcade.paired?'左右键倾斜':'左右边缘倾斜','↑  跳跃','双圆键  轻按分裂  按住合体  松手保留']:['← →  倾斜','空格  跳跃','X  轻按分裂  按住合体  松手保留'];
+  ui.touch?[phoneTilt.active?'左右倾斜手机':wide||CarArcade.paired?'左右键倾斜':'左右边缘倾斜','↑  跳跃','双圆键  轻按分裂  按住合体  松手保留']:['← →  倾斜','空格  跳跃','X  轻按分裂  按住合体  松手保留'];
  if(ui.pad&&CarArcade.ps){arr[1]='×  跳跃';arr[2]='○  轻按分裂  按住合体  松手保留'}
  if(tall){
   text(arr[0]+'      '+arr[1],x,y-21,s,ink);text(arr[2],x,y+26,s,ink)
@@ -8421,7 +8751,8 @@ function titleUI(t){
  put(x+gap,demoY,zoom);
  pebble(special?'go':'demo',special?'自己玩':'看示范',0,0,stack?368:237,stack?107:77,special?'play':'film',false,stack?41:30);
  pop();
- put(0,cover.inset);topKeys();pop()
+ put(0,cover.inset);topKeys();pop();
+ phoneTilt.entry()
 }
 function topKeys(){
  const edge=tall?61:51,right=W-edge-safeArea.r;
@@ -8478,7 +8809,7 @@ function pauseUI(t){
   text('本局',-285,1,25,INK);
   countLine(run.album,-212,0,1.118);
   pop();
-  if(tall&&ui.touch)text('两边倾斜    ↑ 跳跃    双圆键分合',x,ty(-7),25,INK);
+  if(tall&&ui.touch)text((phoneTilt.active?'倾斜手机':'两边倾斜')+'    ↑ 跳跃    双圆键分合',x,ty(-7),25,INK);
   else if(tall)promptGuide(x,ty(-6),22);
   else promptGuide(x,ty(-10),23)
  }
@@ -8488,6 +8819,7 @@ function pauseUI(t){
  const muted=prefs.mute?'声音关':'声音开';
  const caption=prefs.reduced?'震动关':'震动开';
  const switches=[['sound',muted],['shake',caption],['full','全屏']];
+ if(phoneTilt.available())switches.push(['motion',phoneTilt.active?'体感开':'体感']);
  if(wide)switches.push(['wide',dual?'全景':'双屏']);
  if(dual)switches.push(['swap','换边']);
  const dx=min(182,714/switches.length)*k;
@@ -8499,18 +8831,25 @@ function pauseUI(t){
 }
 function touchPads(){
  const a=touchMap(),u=run.time,grouped=wide||dual||CarArcade.paired;
+ const sensor=buttonDown('left')||buttonDown('right')?0:phoneTilt.value;
  const fade=grouped?(u<2.57?.83:ui.touch?.71:.53):u<2.57?.69:ui.touch?.388:.155;
  for(const key of ['left','right','split','jump']){
   const {x,y,r}=a[key];
-  const press=buttonDown(key);
+  const amount=key==='left'?-sensor:key==='right'?sensor:0;
+  const press=buttonDown(key)||amount>.035;
   put(x,y,(press?.91:1)*r/46);alpha(press?.94:fade);
   if(grouped){
    const fill=key==='jump'?'#ed3c44':key==='split'?'#ffce37':'#fffdf4';
    circle(0,0,46,press?'#252246':fill,key==='left'||key==='right'?'#252246':'#fffdf4',3);
    bubbleIcon(key,0,0,26.5,press||key==='jump'?'#fffdf4':'#252246')
   }else{
-   oval(0,0,46,46,press?'#fffdf9':'#fffbe9');
-   bubbleIcon(key,0,0,26.5,'#0f3454')
+   const steering=amount>.035;
+   oval(0,0,46,46,steering?'#008572':press?'#fffdf9':'#fffbe9');
+   bubbleIcon(key,0,0,26.5,steering?'#fffdf4':'#0f3454');
+   if(steering){
+    c.beginPath();c.arc(0,0,40,-PI*.5,TAU*amount-PI*.5);
+    stroke('#ffe26b',5.2)
+   }
   }
   pop()
  }
@@ -9063,6 +9402,7 @@ function activate(action){
  case 'pause':paused(true);break;
  case 'info':if(run.serenade)break;ui.info=!ui.info;ui.hintUntil=0;break;
  case 'take':if(run.done)start(false);else takeOver();break;
+ case 'motion':phoneTilt.open();break;
  case 'sound':
   prefs.mute=!prefs.mute;jukebox.setVolumes();
   if(!prefs.mute){jukebox.arm();jukebox.resumeVoice()}
@@ -9097,7 +9437,7 @@ function navigate(dx,dy){
 const keyMap={KeyA:'left',ArrowLeft:'left',KeyS:'split',KeyD:'right',ArrowRight:'right',
  KeyZ:'jump',KeyW:'jump',ArrowUp:'jump',Space:'jump',KeyX:'split',KeyC:'join',ArrowDown:'split'};
 function handleKey(e,on){
- if(e.metaKey||e.ctrlKey||e.altKey||CarArcade.blocked)return;
+ if(phoneTilt.openNow||e.metaKey||e.ctrlKey||e.altKey||CarArcade.blocked)return;
  const k=e.code,id='key'+k;
  if(on&&!e.repeat&&(ui.mode==='ready'||ui.mode==='atlas')){
   if(/^(?:Digit|Numpad)[1-5]$/.test(k)){e.preventDefault();jukebox.arm();chooseWorld(+k.slice(-1),ui.mode);return}
@@ -9113,7 +9453,7 @@ function handleKey(e,on){
  if(!on){drop(id);return}
  if(e.repeat)return;
  ui.pad=false;ui.mouse=false;ui.hover='';
- if(navigator.maxTouchPoints<1)ui.touch=false;
+ if(!touchDevice)ui.touch=false;
  jukebox.arm();
  if(k==='KeyQ'||k==='KeyV')return toggleCamera(k==='KeyQ'?'swap':'wide');
  if(k==='KeyF')return requestFull();
@@ -9145,7 +9485,7 @@ function handleKey(e,on){
  if(k==='ArrowDown'||k==='KeyS')navigate(0,1)
 }
 function downPointer(e){
- if(CarArcade.blocked||e.button>0)return;
+ if(phoneTilt.openNow||CarArcade.blocked||e.button>0)return;
  e.preventDefault();
  const {x,y,inside}=clickPosition(e);
  if(!inside)return;
@@ -9251,7 +9591,7 @@ function assistInput(mask){
  }else if(ui.still>1.05&&abs(r.lean)>.21&&!p.chute){
   say=(p.x>8320&&p.x<8700&&p.y>1440?'往左回到风口，再乘风飞起':'倾斜时按 '+jump+'，跳过山坡')
  }else if(now>3.14&&now<5.2&&p.x<660&&r.stats.jump===0){
-  say=ui.touch?'按住屏幕右侧，让山坡倾斜':ui.pad?'用肩键倾斜，按 '+jump+' 跳跃':'按住 → 倾斜，按空格跳跃'
+  say=phoneTilt.active?'向右倾斜手机，按 ↑ 跳跃':ui.touch?'按住屏幕右侧，让山坡倾斜':ui.pad?'用肩键倾斜，按 '+jump+' 跳跃':'按住 → 倾斜，按空格跳跃'
  }
  if(say&&((ui.tip!==say&&r.time-ui.hintAt>1.26)||r.time-ui.hintAt>5.47&&r.time>ui.hintUntil)){
   ui.assist=ui.tip=say;ui.hintAt=r.time;ui.hintUntil=r.time+2.44
@@ -9270,6 +9610,7 @@ function away(){
  jukebox.setVolumes()
 }
 function initInput(){
+ phoneTilt.install();
  canvas.addEventListener('pointerdown',downPointer);
  canvas.addEventListener('pointermove',movePointer);
  canvas.addEventListener('pointerup',e=>upPointer(e));

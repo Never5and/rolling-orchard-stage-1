@@ -684,8 +684,9 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)blur();else
 })();
 </script>
 </head>
-<body><canvas id="screen" aria-label="Lico Rico理克理克。按数字 1 至 5 选世界，按回车开始，按 D 观看示范。方向键左右倾斜，空格跳，轻按 X 分裂，按住 X 分批合体，松手保留小团，H 查看本局和最佳收集，Esc 暂停。"></canvas>
+<body><canvas id="screen" aria-label="Lico Rico理克理克。从第一关开始，逐关通关解锁。按数字 1 至 5 查看世界，按回车开始，按 D 观看示范。方向键左右倾斜，空格跳，轻按 X 分裂，按住 X 分批合体，松手保留小团，H 查看本局和最佳收集，Esc 暂停。"></canvas>
 <div id="msg" role="status" aria-live="polite">花园正在醒来…<noscript>请使用支持 JavaScript 的浏览器打开。</noscript></div>
+<span id="progress" role="status" aria-live="polite" style="position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden"></span>
 <div id="band" hidden></div>
 <script>(function(){
 "use strict";
@@ -8149,8 +8150,9 @@ function advanceWorld(mask){
   ui.info=false;ui.tip='';ui.hintUntil=0;ui.toast='';ui.still=0;ui.assistX=r.lead.x
  }
  if(r.album.dirty)commitAlbum(r,r.done);
- if(r.done&&r.album.eligible&&!r.stamped){
-  r.stamped=true;markPassed(chapter)
+ if(r.done&&!film&&r.album.eligible&&!r.stamped){
+  r.stamped=true;r.openedStage=markPassed(r.chapter);
+  reportStage(r.openedStage?'已解锁 '+journey[r.openedStage].id+' '+journey[r.openedStage].title:activeLevel().id+' 已通过')
  }
  if(!r.done)for(const m of r.team)skinStep(m,STEP);
  lens.next(r);
@@ -8161,7 +8163,7 @@ function advanceWorld(mask){
  }
  if(!r.done&&!film&&!r.serenade)assistInput(mask);
  if(r.done&&r.endTime>=7.86&&!manual){
-  ui.mode='result';ui.tallyStart=sceneT;ui.tally=0;ui.focus=film?'go':'next';ui.hover='';ui.pad=false;
+  ui.mode='result';ui.tallyStart=sceneT;ui.tally=0;ui.focus=!r.album.eligible?'go':'next';ui.hover='';ui.pad=false;
   resetInput()
  }
 }
@@ -8200,6 +8202,8 @@ function enter(mode,focus='go'){
  prevFrame=0;debt=0;resetInput();CarArcade.invalidate()
 }
 function start(show=false){
+ if(!isOpen(mapSelection()))return blockedCard(mapSelection());
+ if(!isOpen(chapter))return blockedCard(chapter);
  newWorld();film=show?{rate:1}:null;run.album.eligible=!show;
  enter('play');
  const audition=ui.audition;ui.audition=-1;
@@ -8385,7 +8389,7 @@ function titleUI(t){
  const oy=tall?min(H-min(H*.23,261),H*.5+303):H-141;
  const gap=tall?138:146;
  const special=ui.audition>=0;
- const label=ui.audition===6?'看花门合唱':special?'听'+bookmarks[ui.audition][0]:'开始游戏';
+ const label=ui.audition===6?'看花门合唱':special?'听'+bookmarks[ui.audition][0]:stamps.has(chapter)?'重玩本关':chapter===frontier&&chapter!==11?'继续冒险':'开始游戏';
  pebble(special?'demo':'go',label,x-gap,oy,248,79,special?'music':'play',true,30);
  pebble(special?'go':'demo',special?'自己玩':'看示范',x+gap,oy+1,237,77,special?'play':'film',false,30);
  const gh=oy+(tall?min(137,H*.125):91);
@@ -8411,11 +8415,13 @@ function parade(t){
  put(0,0,tall?.72:1);
  path('M-474-115Q-257-184 145-116C320-105 475-97 485 9Q496 178 368 166C279 160 214 183 109 169C-86 148-222 197-389 160C-506 136-530 9-474-115',PAPER);
  text(activeLevel().title,-309,49,activeLevel().title.length>5?29:35,INK);
- const a=stamps.size===40&&run.album.eligible?'四十关全通！':score===run.album.limit[0]+1?'全员到齐！':'一起到家啦！';
+ const practice=!run.album.eligible,backToMap=chapter===58||practice;
+ const a=practice?(film?'示范结束':'练习结束'):stamps.size===40?'四十关全通！':run.openedStage?'已解锁 '+journey[run.openedStage].id:score===run.album.limit[0]+1?'全员到齐！':'一起到家啦！';
  text(a,-305,104,32,'#c33155');
+ if(!practice&&!progressSaved)text('进度仅在本页保留',-306,144,20,INK);
  resultsBox(run.album);
- pebble(film?'go':'retry',film?'自己玩':'再来一次',325,51,201,60,film?'play':'retry',!!film,24);
- pebble('next',chapter===58?'选关':'下一关',325,119,201,60,chapter===58?'home':'right',!film,23);
+ pebble(practice?'go':'retry',practice?'从头挑战':'再来一次',325,51,201,60,practice?'play':'retry',practice,24);
+ pebble('next',backToMap?'选关':'下一关',325,119,201,60,backToMap?'home':'right',!practice,23);
  pop();pop()
 }
 function pauseUI(t){
@@ -8541,11 +8547,19 @@ function secondUI(t){
  }
 }
 
-// Direct links, input-only demonstrations and forty separate score cards.
+// The map can browse a locked card without loading its course or its demo.
+function mapSelection(){return ui.mode==='atlas'?ui.atlasCode:chapter}
+function blockedCard(code){
+ if(!journey[code])return;
+ if(ui.mode!=='atlas'){newWorld();film=null;pauseMusic(false)}
+ ui.atlasCode=code;ui.audition=-1;
+ enter('atlas','episode'+code);syncURL();paint()
+}
 function chooseWorld(n,mode='ready',k=1){
- if(!journey[n*10+k])return;
- commitAlbum(run,true);configure(n,k);setTape(n);ui.audition=-1;
- document.title=TITLE+' · '+activeLevel().id+' '+activeLevel().title;
+ const code=n*10+k;
+ if(!journey[code])return;
+ if(!isOpen(code))return blockedCard(code);
+ commitAlbum(run,true);configure(n,k);setTape(n);ui.audition=-1;ui.atlasCode=chapter;
  if(mode==='atlas'){newWorld();film=null;enter('atlas','episode'+chapter);pauseMusic(false)}
  else if(mode==='ready')home();
  else start(mode==='demo');
@@ -8556,13 +8570,22 @@ function pickChapter(code,mode='ready'){
  chooseWorld(floor(code/10),mode,code%10)
 }
 function turnPage(d,mode=ui.mode){
- const s=(stageCount(chapter)-1+d+40)%40;
- pickChapter((floor(s/8)+1)*10+1+s%8,mode)
+ const i=(stageCount(mapSelection())-1+d+stagePath.length)%stagePath.length;
+ pickChapter(stagePath[i],mode)
 }
 function syncURL(){
- try{history.replaceState(null,'',location.pathname+location.search+'#'+(ui.mode==='atlas'?'map'+(chapter===11?'':'-'+activeLevel().id):activeLevel().id))}catch{}
+ const map=ui.mode==='atlas',code=mapSelection(),info=journey[code];
+ const hash=map?'map'+(code===11?'':'-'+info.id):info.id;
+ const label=info.id+' '+info.title+(isOpen(code)?'':' · 未解锁');
+ document.title=TITLE+' · '+label;
+ reportStage(map&&!isOpen(code)?label+'，请先通关 '+journey[frontier].id:label);
+ try{history.replaceState(null,'',location.pathname+location.search+'#'+hash)}catch{}
 }
-function nextNumber(d){return (worldNo+4+d)%5+1}
+function reportStage(value){
+ const el=document.getElementById('progress');
+ if(el)el.textContent=value
+}
+function nextNumber(d){return (floor(mapSelection()/10)+4+d)%5+1}
 // Keep the corner buttons outside the animated sign on narrow panels.
 function stackTitleTools(){
  return !tall && W<(wide?1560:1276)+2*safeArea.r
@@ -8574,6 +8597,7 @@ function worldRibbon(x,y,t){
   put(x+side*159,y,1,side*.055);
   circle(0,0,hot?30:27,hot?'#ffcd23':'#fffef4','#362951',3.4);
   bubbleIcon(side<0?'left':'right',0,0,19,'#342348');
+  if(!isOpen(stagePath[(stageCount(chapter)-1+side+40)%40]))seedLock(19*side,16,.668,side*.12);
   addTarget(key,0,0,78,74);pop()
  }
  addTarget('map',x,y,205,58);
@@ -8641,15 +8665,38 @@ function bondGuide(){
 }
 
 
-const stamps=new Set();
-try{for(const k of JSON.parse(localStorage.getItem(albumKey+'passed')||'[]'))if(journey[k])stamps.add(+k)}catch{}
-function markPassed(code){
- stamps.add(code);
+// Only a continuous run of actual clears opens a later chapter. Old, out-of-order
+// medals and collection records are kept, without opening gaps in the route.
+const stagePath=Object.keys(journey).map(Number).sort((a,b)=>a-b);
+const stamps=new Set(),stampKey=albumKey+'passed';
+let frontier=11,progressSaved=true;
+function readStamps(){
  try{
-  for(const k of JSON.parse(localStorage.getItem(albumKey+'passed')||'[]'))if(journey[k])stamps.add(+k);
-  localStorage.setItem(albumKey+'passed',JSON.stringify([...stamps]))
+  const list=JSON.parse(localStorage.getItem(stampKey)||'[]');
+  if(Array.isArray(list))for(const k of list){
+   if((Number.isInteger(k)||typeof k==='string'&&/^\d\d$/.test(k))&&stagePath.includes(+k))stamps.add(+k)
+  }
  }catch{}
+ frontier=stagePath.find(code=>!stamps.has(code))??58
 }
+function isOpen(code){return !!journey[code]&&code<=frontier}
+function priorChapter(code){return stagePath[stageCount(code)-2]}
+function markPassed(code){
+ if(!isOpen(code))return 0;
+ const old=frontier;
+ stamps.add(code);
+ readStamps();
+ try{localStorage.setItem(stampKey,JSON.stringify([...stamps]));progressSaved=true}
+ catch{progressSaved=false}
+ return frontier!==old?frontier:0
+}
+readStamps();
+addEventListener('storage',e=>{
+ if(e.key!==stampKey||!e.newValue)return;
+ const old=frontier;
+ readStamps();
+ if(ui.mode==='atlas'&&frontier!==old&&ui.atlasCode!==chapter&&isOpen(ui.atlasCode))pickChapter(ui.atlasCode,'atlas')
+});
 function scoreCard(code){
  const key=albumKey+stageStorage(code);
  const limit=[19,code%10===1?[0,83,119,155,159,178][floor(code/10)]:STAGE_PRIZES[code][2].length,3,1];
@@ -8732,8 +8779,17 @@ function stageVignette(code,t){
  put(0,0,1,.044*cos(code));
  path('M-161 46Q-86 2-32 28T154 18L157 99L-164 95Z',ground);pop()
 }
+function seedLock(x,y,k=1,angle=0){
+ put(x,y,k,angle);
+ path('M-10 0V-9C-10-25 10-25 10-9V0',null,'#312944',11);
+ path('M-10 0V-9C-10-25 10-25 10-9V0',null,'#fff4c7',5.2);
+ round(-18,-6,36,28,9,'#ffbe28','#312944',3.8);
+ path('M-12 2Q-12-1-6-1L0-1',null,'#fff3ac',3.4);
+ circle(0,6,4.1,'#312944');round(-2,6,4,9,2,'#312944');
+ pop()
+}
 function chapterMedal(code,x,y,k,t){
- const key='episode'+code,selected=code===chapter,hot=hovered(key);
+ const key='episode'+code,selected=code===ui.atlasCode,hot=hovered(key),locked=!isOpen(code);
  const item=journey[code],score=scoreCard(code),completed=stamps.has(code);
  const full=score.limit.every((n,i)=>score.record[i]===n);
  put(x,y-(hot?3:0),k,.008*sin(code*132)+(hot?.007:0));
@@ -8747,17 +8803,21 @@ function chapterMedal(code,x,y,k,t){
  c.beginPath();c.moveTo(-117,3);c.lineTo(-117,-65);c.quadraticCurveTo(-117,-97,-88,-97);
  c.lineTo(86,-97);c.quadraticCurveTo(117,-97,117,-64);c.lineTo(117,-3);
  c.bezierCurveTo(39,5,-31,-8,-117,3);c.closePath();c.clip();
- put(0,-48);stageVignette(code,t);pop();pop();
+ put(0,-48);stageVignette(code,locked?0:t);pop();
+ if(locked)rect(-122,-101,244,112,'#2a23437d');
+ pop();
  put(-84,-74,1,-.062);round(-26,-17,54,36,14,item.boss?'#8d2249':INK);
  text(item.id,0,-.3,21,MILK);pop();
- if(selected){
+ if(locked){
+  seedLock(0,-53,1.31,selected?.066*sin(t*3):-.085)
+ }else if(selected){
   put(92,-68+3*cos(3*t),.93,-.076);
   circle(0,4,30,'#ffd032');circle(0,4,26,'#fff9da');portrait(0,4,19,t,(code+1)%20,true);pop()
- }else if(completed||full){
+ }else if(completed){
   put(87,-73,1,-.07);blossom(0,0,23,full?'#ffcb33':'#139a82',full?'#fff59e':'#12795b',7,.2,.4);
   path('M-9 0L-3 7L11-7',null,full?INK:PAPER,5);pop()
  }
- text(item.title,0,18,24,selected?'#83203a':INK);
+ text(item.title,0,18,24,selected?'#83203a':locked?'#574e64':INK);
  for(let i=0;i<4;i++){
   const xf=i%2?13:-87,yf=i>=2?78:48;
   token(i,xf,yf,.755);
@@ -8774,11 +8834,12 @@ function tripStamp(x,y,k,t){
  pop()
 }
 function worldTab(n,x,y,t,compact){
- const key='place'+n,hot=hovered(key),active=worldNo===n,d=roster[n];
+ const key='place'+n,hot=hovered(key),active=floor(ui.atlasCode/10)===n,d=roster[n],closed=!isOpen(n*10+1);
  let cleared=0;for(let j=1;j<=8;j++)if(stamps.has(n*10+j))cleared++;
  put(x,y-(hot?4:0));
  if(compact){
   put(0,-11);terrarium(n,0,0,active?.473:.42,t,active);pop();
+  if(closed)seedLock(28,9,.79,.075);
   if(cleared){round(14,-51,49,27,14,cleared===8?'#ffc42e':MILK);text(cleared+'/8',38,-38,17,INK)}
   if(active)round(-63,35,126,39,19,d.ink);
   text(worldTags[n],0,54,20,active?MILK:INK);
@@ -8787,6 +8848,7 @@ function worldTab(n,x,y,t,compact){
   const bright=active?d.ink:hot?'#ffdc5d':'#fffdf0';
   round(-82,-33,164,66,31,bright);
   terrarium(n,-49,-2,.338,t,active);
+  if(closed)seedLock(-42,3,.84,.068);
   text('世界 '+n+'   '+cleared+'/8',26,-12,16.5,active?'#ffe083':'#806069');
   text(worldTags[n],22,11,20,active?MILK:INK);
   addTarget(key,0,0,165,72)
@@ -8796,7 +8858,10 @@ function worldTab(n,x,y,t,compact){
 function atlasSheet(t){
  const compact=tall,base=compact?742:1136,height=compact?1372:706;
  const k=min((W-safeArea.l-safeArea.r)/base,(H-safeArea.b)/height,compact?1.12:1.22);
- const bg=flipColours[worldNo],shade=['','#94cfbd','#9dc9e6','#ffc18b','#6ccfe0','#c4b6e6'][worldNo];
+ const code=ui.atlasCode,w=floor(code/10),item=journey[code],locked=!isOpen(code);
+ const gate=locked?'通关 '+journey[priorChapter(code)].id+' 后解锁':'';
+ const target='前往 '+journey[frontier].id;
+ const bg=flipColours[w],shade=['','#94cfbd','#9dc9e6','#ffc18b','#6ccfe0','#c4b6e6'][w];
  rect(0,0,W,H,bg);
  for(let j=0;j<8;j++){
   const x=(j*.19-.16)*W,y=(j%2?.961:.143)*H;
@@ -8811,26 +8876,36 @@ function atlasSheet(t){
   for(let n=1;n<=5;n++)worldTab(n,(n-3)*139,-482,t,true);
   for(let i=0;i<8;i++){
    const xx=(i%2-.5)*329,yy=-278+floor(i/2)*236;
-   chapterMedal(worldNo*10+i+1,xx,yy,1.069,t)
+   chapterMedal(w*10+i+1,xx,yy,1.069,t)
   }
-  const hint=activeLevel().note;
-  text(hint,0,562,23,INK);
-  pebble('go','开始游戏',-144,629,260,76,'play',true,28);
-  pebble('demo','看示范',145,629,242,75,'film',false,28)
+  if(locked){
+   text(item.id+'  '+item.title+'   ·   '+gate,0,562,24,INK);
+   pebble('frontier',target,0,629,291,76,'right',true,29)
+  }else{
+   text(item.note,0,562,23,INK);
+   pebble('go','开始游戏',-144,629,260,76,'play',true,28);
+   pebble('demo','看示范',145,629,242,75,'film',false,28)
+  }
  }else{
   sign(-445,-302,.262,t);
   for(let n=1;n<=5;n++)worldTab(n,-234+(n-1)*172,-288,t,false);
   for(let i=0;i<8;i++){
    const xx=(i%4-1.5)*272,yy=-118+floor(i/4)*229;
-   chapterMedal(worldNo*10+i+1,xx,yy,1.006,t)
+   chapterMedal(w*10+i+1,xx,yy,1.006,t)
   }
   buttonCoin('home','back',-496,282,.94,33);
   tripStamp(-111,261,.932,t);
-  const hint=activeLevel().note;
-  text(activeLevel().id+'   '+activeLevel().title,-434,264,25,INK,'left');
+  const hint=locked?gate:item.note;
+  text(item.id+'   '+item.title,-434,264,25,INK,'left');
   text(hint,-434,301,hint.length>21?20.5:22,INK,'left',650);
-  pebble('go','开始游戏',159,281,251,74,'play',true,28);
-  pebble('demo','看示范',421,281,227,73,'film',false,28)
+  if(locked){
+   seedLock(138,281,1.03,-.08);
+   text('未解锁',210,281,25,INK);
+   pebble('frontier',target,411,281,249,74,'right',true,28)
+  }else{
+   pebble('go','开始游戏',159,281,251,74,'play',true,28);
+   pebble('demo','看示范',421,281,227,73,'film',false,28)
+  }
  }
  pop()
 }
@@ -8933,7 +9008,7 @@ function takeOver(){
  if(!film||run.done)return;
  film=null;enter('play');pauseMusic(false);
  ui.assistX=run.lead.x;ui.still=0;ui.began=sceneT;
- toast('轮到你啦',.84)
+ toast('接手练习 · 从头通关才能解锁',2.1)
 }
 function activate(action){
  if(!action)return;
@@ -8943,14 +9018,20 @@ function activate(action){
  if(action.startsWith('place'))return chooseWorld(+action.slice(5),'atlas');
  if(action.startsWith('episode')){
   const dest=+action.slice(7);
-  if(dest===chapter)return start(false);
+  if(!isOpen(dest))return blockedCard(dest);
+  if(dest===mapSelection())return start(false);
   return pickChapter(dest,'atlas')
  }
  switch(action){
  case 'map':pickChapter(chapter,'atlas');break;
+ case 'frontier':pickChapter(frontier,'atlas');break;
  case 'prevworld':turnPage(-1,'ready');break;
  case 'nextworld':turnPage(1,'ready');break;
- case 'next':if(chapter===58)pickChapter(chapter,'atlas');else pickChapter(nextCode(),'ready');break;
+ case 'next':
+  if(ui.mode!=='result'||!run.done)return;
+  if(chapter===58||!run.album.eligible||!isOpen(nextCode()))pickChapter(chapter,'atlas');
+  else pickChapter(nextCode(),'ready');
+  break;
  case 'go':case 'retry':start(false);break;
  case 'demo':start(true);break;
  case 'home':home();syncURL();break;
@@ -8973,7 +9054,6 @@ function back(){
  else if(ui.mode==='result'||ui.mode==='atlas'){home();syncURL()}
 }
 function choose(){
- if(ui.mode==='atlas'&&ui.focus==='episode'+chapter){start(false);return}
  if(ui.mode==='play'){if(film)paused(true);else pulse|=JUMP;return}
  activate(ui.focus||'go')
 }
@@ -9212,32 +9292,42 @@ function useDock(){
 function visitOpening(){
  const concert=/^#flower([1-5])?(?:-([1-8]))?$/.exec(location.hash);
  if(concert){
-  configure(+(concert[1]||1),+(concert[2]||1));setTape(worldNo);home();
+  const code=+(concert[1]||1)*10+ +(concert[2]||1);
+  if(!isOpen(code))return blockedCard(code);
+  loadCode(code);setTape(worldNo);home();
   ui.audition=6;ui.focus='demo';ui.hover='';ui.pad=false;
   document.title=TITLE+' · '+activeLevel().id+' 花门合唱';
   return
  }
  const a=/^#(?:(play|demo))?([1-5])(?:-([1-8]))?$/.exec(location.hash);
  if(a){
-  configure(+a[2],+(a[3]||1));setTape(worldNo);ui.audition=-1;
+  const code=+a[2]*10+ +(a[3]||1);
+  if(!isOpen(code))return blockedCard(code);
+  loadCode(code);setTape(worldNo);ui.audition=-1;ui.atlasCode=code;
   if(a[1])start(a[1]==='demo');else home();
   document.title=TITLE+' · '+activeLevel().id+' '+activeLevel().title;
   return
  }
  const atlas=/^#map(?:-([1-5])-([1-8]))?$/.exec(location.hash);
- if(atlas){chooseWorld(+(atlas[1]||1),'atlas',+(atlas[2]||1));return}
+ if(atlas){pickChapter(atlas[1]?Number(atlas[1]+atlas[2]):frontier,'atlas');return}
  const mark=['#grove','#split','#join','#wind','#bounce','#chorus'].indexOf(location.hash);
  if(location.hash==='#demo'||location.hash==='#play'){
+  const code=mapSelection();
+  if(!isOpen(code))return blockedCard(code);
   ui.audition=-1;start(location.hash==='#demo');return
  }
  if(mark<0&&location.hash)return;
- if(ui.mode!=='ready')home();
+ const code=mark<0?frontier:11;
+ if(chapter!==code||ui.mode!=='ready'){
+  loadCode(code);setTape(worldNo);home()
+ }
+ document.title=TITLE+' · 五个世界 · 四十关';
  ui.audition=mark;ui.focus=mark<0?'go':'demo';ui.hover='';ui.pad=false
 }
 function boot(){
  const msg=document.getElementById('msg');
  try{
-  useDock();sizeDisplay();initInput();setTape(1);newWorld();
+  useDock();sizeDisplay();initInput();loadCode(frontier);setTape(worldNo);newWorld();
   ui.ready=true;
   visitOpening();
   addEventListener('hashchange',()=>{visitOpening();paint()});

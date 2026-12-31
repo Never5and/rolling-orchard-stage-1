@@ -1,10 +1,20 @@
 # Lico Rico理克理克
 
-**[进入游戏主界面](https://never5and.github.io/rolling-orchard-stage-1/five/)**　·　[选关](https://never5and.github.io/rolling-orchard-stage-1/five/#map)　·　[看花门合唱](https://never5and.github.io/rolling-orchard-stage-1/five/#flower1-2)
+**[进入游戏主界面](https://never5and.github.io/rolling-orchard-stage-1/five/)**　·　[选关](https://never5and.github.io/rolling-orchard-stage-1/five/#map)　·　[看花门合唱](https://never5and.github.io/rolling-orchard-stage-1/five/#flower1-1)
 
 倾斜画面，让同学们滚上山坡，跳起来摘苹果。穿过窄缝时分开，遇到花门再聚拢，唱首歌请花儿让路。五个世界，每个世界八关。
 
 [![Lico Rico理克理克主界面，第一关花吹谷](images/title.jpg)](https://never5and.github.io/rolling-orchard-stage-1/five/)
+
+## 逐关解锁
+
+新玩家从 **1-1** 出发。亲自从起点到达终点，就能解锁下一关，无需集齐全部道具。每个世界的第八关通关后，下一个世界开放。
+
+可以在地图上查看每一关的收集记录和总量。点带锁的卡片会显示解锁条件，点「前往」可以回到当前进度。已开放的关卡可以重玩。示范和中途接手只供练习，不会推进解锁进度。
+
+[![第一世界的选关地图和四项收集记录](images/map.jpg)](https://never5and.github.io/rolling-orchard-stage-1/five/#map)
+
+同一浏览器会保留以前的通关和收集记录。若以前跳着玩过，先补上前面还没通过的关卡，后面的通关记录仍然有效。
 
 ## 怎么玩
 

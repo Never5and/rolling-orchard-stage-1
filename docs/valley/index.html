@@ -3604,7 +3604,6 @@ function titleUI(t){
  const label=special?'听'+bookmarks[ui.audition][0]:'开始游戏';
  pebble(special?'demo':'go',label,x-gap,oy,248,79,special?'music':'play',true,30);
  pebble(special?'go':'demo',special?'自己玩':'看示范',x+gap,oy+1,237,77,special?'play':'film',false,30);
- promptGuide(x,oy+(tall?min(137,H*.125):91),tall?min(29,H*.036):23);
  topKeys()
 }
 function topKeys(){
@@ -3736,7 +3735,6 @@ function secondUI(t){
  // of transport controls and can show the singers close up even in a crowd.
  if(ui.mode==='ready'){
   caption('近景',W*.5,67,.88,24);
-  text(ui.touch?'点主屏右上角切换视角':'Q  交换左右屏      V  全景',W*.5,H-53,23,INK)
  }
 }
 

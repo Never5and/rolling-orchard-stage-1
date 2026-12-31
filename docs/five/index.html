@@ -11,7 +11,7 @@
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 body,html{margin:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:none;touch-action:none;background:#fffdf6;color:#1c1e3a;font:700 18px "Microsoft YaHei UI",sans-serif}
-#screen{--sl:env(safe-area-inset-left,0px);--sr:env(safe-area-inset-right,0px);--sb:env(safe-area-inset-bottom,0px);display:block;width:100%;height:100%;outline:0;touch-action:none}
+#screen{--st:env(safe-area-inset-top,0px);--sl:env(safe-area-inset-left,0px);--sr:env(safe-area-inset-right,0px);--sb:env(safe-area-inset-bottom,0px);display:block;width:100%;height:100%;outline:0;touch-action:none}
 #msg{position:absolute;inset:45% 0 auto;text-align:center;line-height:2;pointer-events:none}
 #band{position:absolute;bottom:calc(env(safe-area-inset-bottom,0px) + 5px);left:50%;transform:translateX(-50%);pointer-events:none;font:700 clamp(10px,1.65vh,15px) system-ui,sans-serif;color:#fffdf1;background:#372441dc;border-radius:20px;padding:.24em .79em;white-space:nowrap}
 </style>
@@ -8011,6 +8011,7 @@ let W=1280,H=720,totalW=1280,scale=1,pixel=1,dual=false,wide=false,tall=false,sm
 let prevFrame=0,debt=0,manual=false,ghost=false,probeCue=null,trailY=0;
 const zones=[];
 const safeArea={l:0,r:0,b:0};
+let cover;
 // On small touch screens the number of physical pixels can cost more than
 // the whole simulation. Keep the input space and the 120 Hz clock fixed.
 let portable=false;
@@ -8051,6 +8052,7 @@ function sizeDisplay(){
  W=pw/scale;totalW=w/scale;H=h/scale;
  const css=getComputedStyle(canvas);
  for(const side of ['l','r','b'])safeArea[side]=portable?min(106,(parseFloat(css.getPropertyValue('--s'+side))||0)/scale):0;
+ cover=titleLayout(portable?(parseFloat(css.getPropertyValue("--st"))||0)/scale:0);
  loadMonitor.frames=loadMonitor.stable=loadMonitor.slow=0;
  loadMonitor.settle=.39;
  tuneSurface(w,h);
@@ -8099,11 +8101,13 @@ function trackDetail(snap=false){
  detail.a=damp(detail.a,lens.angle*.457,9,STEP)
 }
 function viewDetail(){
+ if(ui.mode==='ready')return titleView(true);
  const k=detail.k*(.971+.029*cos(run.time*1.37));
  const angle=detail.a;
  return {x:detail.x,y:detail.y,z:k,w:W/k,h:H/k,angle,C:cos(angle),S:sin(angle),follow:0}
 }
 function viewMain(){
+ if(ui.mode==='ready')return titleView();
  const v=lens.view(run,W,H,!prefs.reduced,wide&&!dual);
  if(tall){
   const sway=run.done?ramp(run.endTime,0,1.22):0;
@@ -8130,7 +8134,7 @@ function viewMain(){
   const sx=(x-clamp(x,-wx,wx))/v.z,sy=(y-clamp(y,-hy+inset,hy-(run.duel&&!tall?80:14)))/v.z;
   v.x+=sx*v.C+sy*v.S;v.y+=sy*v.C-sx*v.S
  }
- if(ui.mode==='ready'||ui.mode==='atlas'){
+ if(ui.mode==='atlas'){
   v.y-=tall?min(H*.09,170):23;
   v.x+=tall?19:21;v.angle=sin(frontT*.65)*.017
  }
@@ -8376,23 +8380,48 @@ function promptGuide(x,y,s=24,ink=INK){
   text(arr[0]+'      '+arr[1],x,y-21,s,ink);text(arr[2],x,y+26,s,ink)
  }else text(arr.join('       '),x,y,s,ink)
 }
+// Frame the title from the character's feet upwards. Changing this layout
+// never changes the camera used for the map, a demo or a live game.
+function titleLayout(inset){
+ const h=H-inset-max(0,safeArea.b-min(38,H*.042));
+ const stack=tall&&h>=1220;
+ const k=tall?clamp((h-285)/902,.5,.836):min(.82,W*.000617,h*.001041);
+ const y=inset+(tall?min(.259*h,max(160+130*k,h*.228),432):.19*min(h,850));
+ const top=y+199*k+(stack?56:38);
+ const record=top+(stack?81:69);
+ const zoom=stack?clamp(h/1480,.91,1.06):tall?1.135:1.16;
+ const gap=stack?0:(tall?139:146)*zoom;
+ const mainY=inset+h*(stack?.776:.864),demoY=stack?inset+h*.893:mainY+1;
+ const ground=inset+h*(stack?.665:.735);
+ const camera=clamp((ground-record-43)/78,.93,stack?3.7:tall?2.57:1.44);
+ const tools=inset+(stack?clamp(.095*h,137,172):125);
+ return {x:W*.5,y,k,top,record,inset,tools,stack,zoom,gap,mainY,demoY,ground,camera}
+}
+function titleView(close=false){
+ const p=run.lead,ground=close?H*.747:cover.ground;
+ const z=close?4.12:cover.camera;
+ const angle=prefs.reduced?0:sin(frontT*.65)*.017,C=cos(angle),S=sin(angle);
+ const dx=close?0:(tall?.12*W:cover.gap)/z,dy=(H*.5-ground)/z;
+ return {x:p.x+C*dx+S*dy,y:p.y+p.r+C*dy-S*dx,z,w:W/z,h:H/z,angle,C,S,follow:0}
+}
+
 function titleUI(t){
- const x=W*.5,y=tall?max(167,min(.24*H,158+.14*H,434)):.188*min(H,840);
- const lift=sin(t*1.824);
- const k=tall?clamp((H-290)/924,.503,.803):min(.82,W*.000617,H*.001041);
- sign(x-9,y+lift*4,k,t);
- const top=y+237*k;
- put(x,top,1.14,-.039,.98);
+ const {x,y,k,top,record,stack,zoom,gap,mainY,demoY}=cover;
+ sign(x-9,y+sin(t*1.824)*4,k,t);
+ put(x,top,stack?1.32:1.14,-.039,stack?1.135:.98);
  path('M-115-5Q-106-29-43-22Q40-25 89-21Q121-15 111 9Q101 26 21 23Q-137 33-115-5Z','#2b294c');
  put(0,0,.879,0,1);text(activeLevel().id+'   '+activeLevel().title,-2,0,23,PAPER);pop();
- pop();worldRibbon(x,top,t);bestSign(x,top+65);
- const oy=tall?min(H-min(H*.23,261),H*.5+303):H-141;
- const gap=tall?138:146;
+ pop();worldRibbon(x,top,t);put(x,record,stack?1.086:1);
+ bestSign(0,0);pop();
  const special=ui.audition>=0;
  const label=ui.audition===6?'看花门合唱':special?'听'+bookmarks[ui.audition][0]:stamps.has(chapter)?'重玩本关':chapter===frontier&&chapter!==11?'继续冒险':'开始游戏';
- pebble(special?'demo':'go',label,x-gap,oy,248,79,special?'music':'play',true,30);
- pebble(special?'go':'demo',special?'自己玩':'看示范',x+gap,oy+1,237,77,special?'play':'film',false,30);
- topKeys()
+ put(x-gap,mainY,zoom);
+ pebble(special?'demo':'go',label,0,0,stack?448:248,stack?125:79,special?'music':'play',true,stack?48:30);
+ pop();
+ put(x+gap,demoY,zoom);
+ pebble(special?'go':'demo',special?'自己玩':'看示范',0,0,stack?368:237,stack?107:77,special?'play':'film',false,stack?41:30);
+ pop();
+ put(0,cover.inset);topKeys();pop()
 }
 function topKeys(){
  const edge=tall?61:51,right=W-edge-safeArea.r;
@@ -8585,19 +8614,20 @@ function stackTitleTools(){
  return !tall && W<(wide?1560:1276)+2*safeArea.r
 }
 function worldRibbon(x,y,t){
+ const k=cover.stack?1.16:1;
  for(let side of [-1,1]){
   const key=side<0?'prevworld':'nextworld';
   const hot=hovered(key);
-  put(x+side*159,y,1,side*.055);
+  put(x+side*159*k,y,k,side*.055);
   circle(0,0,hot?30:27,hot?'#ffcd23':'#fffef4','#362951',3.4);
   bubbleIcon(side<0?'left':'right',0,0,19,'#342348');
   if(!isOpen(stagePath[(stageCount(chapter)-1+side+40)%40]))seedLock(19*side,16,.668,side*.12);
   addTarget(key,0,0,78,74);pop()
  }
- addTarget('map',x,y,205,58);
+ addTarget('map',x,y,205*k,58*k);
  const stacked=stackTitleTools();
  const cx=W-safeArea.r-(tall?105:stacked?109:wide?394:266);
- const cy=tall?clamp(H*.113,122,193):stacked?132:53;
+ const cy=tall?cover.tools:cover.inset+(stacked?132:53);
  put(cx,cy,stacked&&safeArea.r>72?.89:1,-.028);
  round(-80,-27,160,54,27,hovered('map')?'#fbd345':'#fffef4');
  blossom(-45,0,18,'#f35353','#ffcf17',6,t*.48,.4);
@@ -9264,17 +9294,20 @@ function useDock(){
    let x=tall?W*.24:wide?W*.5:W*.626;
    if(ui.mode==='pause')x=W*.5;
    if(ui.mode==='ready'&&!tall&&!dual){
-    if(stackTitleTools()||h<365||(h<540&&W<1360))return [(142+safeArea.l*.5)/W*100,132/H*100,small];
-    x=348
+    if(stackTitleTools()||safeArea.l>0&&W<1430||h<365||(h<540&&W<1360))return [(142+safeArea.l)/W*100,(cover.inset+132)/H*100,small];
+    return [(h>=540?339+safeArea.l:348+safeArea.l)/W*100,(cover.inset+52)/H*100,small]
    }
-   if(tall&&ui.mode==='ready')x=W*.5;
+   if(tall&&ui.mode==='ready'){
+    if(cover.stack)return [106/W*100,cover.tools/H*100,small];
+    return [54,(cover.inset+56)/H*100,small]
+   }
    if(dual&&ui.mode==='ready')return [(W-activeLeft()+W-99)/totalW*100,54/H*100,small];
    if(ui.mode==='pause')return [(activeLeft()+W-93)/totalW*100,56/H*100,small];
-   return [(activeLeft()+x)/totalW*100,(tall&&H>=1300&&ui.mode==='ready'?148:52)/H*100,small]
+   return [(activeLeft()+x)/totalW*100,52/H*100,small]
   },
   mark:(node,w,h)=>{
    const pr=w/totalW,m=tall?302:dual?302:259;
-   const x=activeLeft()+(tall?27:29),y=tall?56:53;
+   const x=activeLeft()+(tall?27:29)+safeArea.l,y=cover.inset+(tall?56:53);
    CarArcade.setMark(node,{width:m*pr+'px',left:x*pr+'px',top:(y-m*32/386)*pr+'px'})
   },
   unlock:()=>jukebox.arm(),

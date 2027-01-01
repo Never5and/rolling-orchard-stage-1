@@ -62,3 +62,11 @@
 [![花吹谷实机截图，理想同学翻过橙色山坡](images/valley.png)](https://never5and.github.io/rolling-orchard-stage-1/valley/)
 
 [听分裂](https://never5and.github.io/rolling-orchard-stage-1/valley/#split)　·　[听合体](https://never5and.github.io/rolling-orchard-stage-1/valley/#join)　·　[听乘风](https://never5and.github.io/rolling-orchard-stage-1/valley/#wind)　·　[听终点合唱](https://never5and.github.io/rolling-orchard-stage-1/valley/#chorus)
+
+## 双联屏与车机画质
+
+[双联屏游戏厅](https://never5and.github.io/ten-views-play/games/?dual=1) · [老款 L9 流畅档](https://never5and.github.io/ten-views-play/games/?dual=1&perf=8155)
+
+驻车后，两屏连到同一网络并打开游戏厅。中控选「左屏」并点「开始配对」，副驾选「右屏」，输入四位投屏码并点「加入左屏」。连接后，从任一边打开游戏，两屏共同显示大连屏画面。先进入原菜单，再选择玩法。点「返回大厅」可直接换游戏。
+
+画质默认自动。识别到 8155 时会降低渲染负载，目标为每秒 30 帧。车机隐藏硬件信息时可在双联屏面板选「老款 L9」，重新进入游戏生效。选择「标准」使用游戏自身的画质。

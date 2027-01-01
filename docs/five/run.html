@@ -302,6 +302,19 @@ button:focus-visible,.onpad,input:focus-visible{outline:3px solid #ffdc82;outlin
 .dock.small{font-size:clamp(11px,1.64vh,17px)}
 .dock.small button{padding:0 .76em}
 .dock.small svg{width:1.28em;height:1.28em}
+/* The lobby provides the shared camera for this single-player game. */
+.dock.lounge{box-sizing:border-box;background:#fffef4;border:2px solid #312949;box-shadow:0 3px #312949;color:#30284b;font-size:clamp(14px,2.1vh,19px);font-weight:850}
+.dock.lounge button{padding:0 .72em;gap:.35em;min-height:clamp(40px,5.15vh,57px)}
+.dock.lounge button+button{background:#ffcf42;box-shadow:inset 0 0 0 1.5px #312949}
+.dock.lounge button.paired{background:#98e9c6;color:#173f34;box-shadow:none}
+.dock.lounge #device{display:none}
+.dock.lounge #pad{padding:0 .64em}
+.dock.lounge svg{width:1.62em;height:1.62em}
+.dock.lounge button:focus-visible{outline:3px solid #2578a3}
+.dock.lounge.mini #pairTitle{display:none}
+.dock.lounge.mini button{padding:0 .6em;min-width:43px}
+.dock.lounge.mini #pad{padding:0 .5em}
+
 @media(hover:hover){button:hover:not(:disabled){filter:brightness(1.23)}}
 .veil{position:absolute;inset:0;display:flex;align-items:safe center;justify-content:center;overflow:auto;
  pointer-events:auto;overscroll-behavior:contain;background:#000d10a8;backdrop-filter:blur(17px);-webkit-backdrop-filter:blur(17px);
@@ -528,6 +541,7 @@ function pointer(target,kind,id,x,y){
 
 
 const icons={
+  screens:'<rect x="1" y="5.5" width="9.8" height="12" rx="2"/><rect x="13.2" y="5.5" width="9.8" height="12" rx="2"/><path d="M4.2 11.5h2.9m9.8 0h2.9M5 20h14"/>',
  pad:'<path d="M7.2 6h9.6c2 0 3 1.4 3.6 3.4l1.6 7a2.5 2.5 0 0 1-4.3 2.2L15.2 16H8.8l-2.5 2.6A2.5 2.5 0 0 1 2 16.4l1.6-7C4.2 7.4 5.2 6 7.2 6Z"/><path d="M6 11h4M8 9v4M15.4 12.2h.2M18 9.8h.2"/>',
  link:'<path d="m10.6 13.4 2.8-2.8M8.8 8.6 6.6 10.8l-2.5 2.5a5 5 0 0 0 7 7l3.9-3.9a5 5 0 0 0 0-7M15.2 15.4l2.2-2.2 2.5-2.5a5 5 0 0 0-7-7L9 7.6a5 5 0 0 0 0 7"/>',
  close:'<path d="M6 6l12 12M18 6 6 18"/>',
@@ -541,6 +555,7 @@ let before=null,activePads=[],blocked=false,losingFocus=false,helpKey='',renderK
 const el=k=>root.getElementById(k);
 const pressed=(b,on)=>b.setAttribute('aria-pressed',String(!!on));
 const room=()=>typeof app?.room==='function'?app.room():app?.room;
+const hallPair=()=>!!window.N5Display?.pair&&location.protocol!=='file:';
 const ready=()=>!!app&&(!app.ready||app.ready());
 const side=()=>playing?socket.seat:-1;
 const nameOf=p=>p.style==='ps'?'PS5 · DualSense':p.label==='Xbox'?'Xbox':'通用手柄';
@@ -556,7 +571,7 @@ function attachUI(){
  root=host.attachShadow({mode:'open'});
  root.innerHTML='<style>'+dockStyle+'</style>'+
    '<div id="credit" hidden class="mark">'+extraMark+'</div>'+
-   '<div class="dock" id="dock" hidden><button id="pad" aria-label="手柄操作">'+icon('pad')+'<span id="device">手柄</span></button><button id="dual" aria-label="双屏联机">'+icon('link')+'<span id="pairTitle">双屏联机</span></button></div>'+
+   '<div class="dock" id="dock" hidden><button id="pad" aria-label="手柄操作">'+icon('pad')+'<span id="device">手柄</span></button><button id="dual" data-lounge-link aria-label="双联屏联动" aria-haspopup="dialog">'+icon('screens')+'<span id="pairTitle">双联屏</span></button></div>'+
    '<div class="veil" id="veil" hidden><div class="card" role="dialog" aria-modal="true" aria-labelledby="modalTitle">'+
    '<div class="top"><h2 id="modalTitle"></h2><button id="dismiss" aria-label="关闭">'+icon('close')+'</button></div>'+
    '<section id="pair" hidden><p id="copy">两块屏幕打开同一款游戏，分别选择左屏和右屏，输入相同的 4 位投屏码。请先安全驻车。</p>'+
@@ -638,8 +653,8 @@ function guide(){
    }
    t.textContent=tip;line.append(b,t);el('map').append(line)
  }
- el('instructions').textContent=(a.note||'方向键选择，'+keyboard[0]+' 确认，'+keyboard[1]+' 返回。')+(room()?'　菜单按住 '+keyboard[8]+' 再按 '+keyboard[9]+' 打开双屏联机。':'');
- el('pairShortcut').hidden=!room()||(!playing&&!app.home());
+ el('instructions').textContent=(a.note||'方向键选择，'+keyboard[0]+' 确认，'+keyboard[1]+' 返回。')+(hallPair()?'　菜单按住 '+keyboard[8]+' 再按 '+keyboard[9]+' 打开双屏联机。':'');
+ el('pairShortcut').hidden=!hallPair()||!app.home();
  helpKey=name+style
 }
 function illuminate(){
@@ -785,23 +800,27 @@ function renderDock(){
  if(modal&&!playing)mask.classList.toggle('right',!!app.right?.());
  el('credit').hidden=!extraMark||!atHome||!!modal;
  dock.hidden=!!modal||!visible||app.noDock;
- if(window.N5Display?.embedded){
-   if(extraMark&&app.mark&&atHome)app.mark(el('credit'),innerWidth,innerHeight);
-   window.N5Display.pad(!dock.hidden&&!!app.guide);
-   dock.hidden=true;
-   return;
- }
+ const linked=!!window.N5Display?.embedded;
+ if(linked)window.N5Display.pad(!dock.hidden&&!!app.guide);
+ if(linked&&!atHome)dock.hidden=true;
  if(dock.hidden)return;
- const pair=!!room()&&(atHome||playing);
- el('dual').hidden=!pair;dock.classList.toggle('solo',!pair);
- el('pairTitle').textContent=playing?(side()?'右屏':'左屏')+' · '+socket.code:'双屏联机';
- el('dual').classList.toggle('paired',playing);
+ const pair=atHome&&hallPair();
+ const label=linked?'已联动':'双联屏';
+ el('pad').hidden=linked;
+ el('dual').hidden=!pair;
+ el('dual').setAttribute('aria-label',linked?'双联屏已联动，管理连接':'双联屏联动');
+ el('dual').title=linked?'管理双联屏连接':'双联屏联动';
+ el('pairTitle').textContent=label;
+ el('dual').classList.toggle('paired',linked);
+ dock.classList.toggle('lounge',pair);
+ dock.classList.toggle('solo',!pair);
  el('device').textContent=activePads.length>1&&!playing?
    (activePads[0].label===activePads[1].label?activePads[0].label+' ×2':activePads.map(p=>p.label).join(' + ')):
    primary?.label||'手柄';
  const w=innerWidth,h=innerHeight;
  const [x=50,y=7,small=false]=app.place?.(w/h,w,h,playing)||[];
  dock.classList.toggle('small',small);
+ dock.classList.toggle('mini',!linked&&(w<632||h<390));
  if(extraMark&&app.mark)app.mark(el('credit'),w,h);
  const padX=dock.offsetWidth*.5+6;
  let dockX=limit(w*x/100,padX,w-padX);
@@ -894,7 +913,7 @@ function nextFrame(now){
        if(blocked)break;
        continue
      }
-     if((c.hit(9)&&c.held(8)||c.hit(8)&&c.held(9))&&room()&&(playing||app.home())){
+     if((c.hit(9)&&c.held(8)||c.hit(8)&&c.held(9))&&hallPair()&&app.home()){
        open('pair');break
      }
      if(app.guide&&(c.hit(10)&&c.held(11)||c.hit(11)&&c.held(10))&&(app.home()||app.paused?.())){
@@ -9903,13 +9922,17 @@ function useDock(){
    const small=h<540||w<900;
    let x=tall?W*.24:wide?W*.5:W*.626;
    if(ui.mode==='pause')x=W*.5;
-   if(ui.mode==='ready'&&!tall&&!dual){
-    if(stackTitleTools()||safeArea.l>0&&W<1430||h<365||(h<540&&W<1360))return [(142+safeArea.l)/W*100,(cover.inset+132)/H*100,small];
-    return [(h>=540?339+safeArea.l:348+safeArea.l)/W*100,(cover.inset+52)/H*100,small]
-   }
-   if(tall&&ui.mode==='ready'){
-    if(cover.stack)return [106/W*100,cover.tools/H*100,small];
-    return [54,(cover.inset+56)/H*100,small]
+   if(!dual&&ui.mode==='ready'){
+    // Align below the credit on landscape screens. Keep the logo clear.
+    if(!tall){
+     const unit=w/totalW;
+     const y=cover.inset+Math.max(140,75+(9+Math.max(22,.026*h+3))/unit);
+     return [(safeArea.l+158)/W*100,y/H*100,small]
+    }
+    if(cover.stack)return [112/W*100,cover.tools/H*100,small];
+    const lo=safeArea.l+329,hi=W-safeArea.r-194;
+    if((hi-lo)*w/totalW>=(w<632?106:168))return [(lo+hi)/2/W*100,(cover.inset+56)/H*100,small];
+    return [50,cover.tools/H*100,small]
    }
    if(dual&&ui.mode==='ready')return [(W-activeLeft()+W-99)/totalW*100,54/H*100,small];
    if(ui.mode==='pause')return [(activeLeft()+W-93)/totalW*100,56/H*100,small];

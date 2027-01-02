@@ -1379,8 +1379,17 @@ const motes=[
  ...seedline(12312,1640,12509,2020,5,-62),...seedline(12774,2085,13122,2058,5,52)
 ];
 function bob(time,i,type){return (type===0?8.3:type===1?5.5:7.2)*sin(time*(type===1?3.77:2.87)+i*1.13)}
+// Radius of the red fruit including the outline and a small touch tolerance.
+const APPLE_R=32;
+function liveAppleContact(m,fruit,t){
+ const x=fruit.x-m.x,y=fruit.y+bob(t,fruit.i,0)-m.y;
+ // Standalone physics tools may not have a skin or a rendering pass.
+ if(!m.skin)return length2(x,y)<=(m.r+APPLE_R)**2;
+ return appleMeetsSkin(m,fruit,t,x,y)
+}
 class Play {
- constructor(emit=null){
+ constructor(emit=null,updateSkin=null){
+  this.updateSkin=updateSkin;
   this.emit=emit||(()=>{});
   this.time=0;this.tick=0;this.tilt=0;this.lean=0;this.input=0;
   this.team=[member(launch.x,launch.y)];this.lead=this.team[0];
@@ -1454,13 +1463,20 @@ class Play {
   this.team=[a];this.lead=a;this.anchor=null;this.joining=0;this.stats.unite++;
   this.mergeAt=this.time;this.sound('fuse',{val:a.n});this.spray('unite',a,a.n)
  }
- collect(p){
+ collect(p,replay=false,fruitOnly=false){
+  const reach=p.r*2.45+64;
   for(const it of this.items){
-   if(it.found>=0||abs(it.x-p.x)>p.r+60||abs(it.y-p.y)>p.r+62)continue;
-   const x=it.x-p.x,y=it.y+bob(this.time,it.i,it.type)-p.y;
-   const r=(it.type===0?25:it.type===1?12:23)+p.r*.985;
-   if(x*x+y*y>r*r)continue;
-   if(!it.type&&((p.jump<=0&&p.buoy<=0&&p.extra<=0)||abs(this.tilt)<.049&&p.buoy<=0))continue;
+   if(it.found>=0||fruitOnly&&it.type!==0)continue;
+   if(it.type===0){
+    if(abs(it.x-p.x)>reach||abs(it.y-p.y)>reach)continue;
+    const hit=replay?recordedAppleContact(p,it,this.time,this.tilt):liveAppleContact(p,it,this.time);
+    if(!hit)continue
+   }else{
+    if(abs(it.x-p.x)>p.r+60||abs(it.y-p.y)>p.r+62)continue;
+    const x=it.x-p.x,y=it.y+bob(this.time,it.i,it.type)-p.y;
+    const r=(it.type===1?12:23)+p.r*.985;
+    if(x*x+y*y>r*r)continue
+   }
    it.found=this.time;
    if(this.album)gainItem(this,it);
    if(it.type===0){
@@ -1469,6 +1485,7 @@ class Play {
     else{
      const u=member(p.x,p.y-8,this.total-1,1,p.vx-62,p.vy-180,.47);
      u.fresh=.28;u.buoy=p.buoy;u.chute=p.chute;u.r=R*.62;
+     if(this.joining)u.recall={x:u.x-this.anchor.x,y:u.y-this.anchor.y};
      this.team.push(u)
     }
     this.sound('berry',{val:this.total});this.spray('fruit',it,this.total);
@@ -1578,7 +1595,7 @@ class Play {
   }
   p.angle+=clamp(p.spin,-15,15)*STEP;
  }
- step(mask=0,axis=0){
+ step(mask=0,axis=0,replay=false){
   if(this.done){
    this.time+=STEP;this.endTime=this.time-this.finish;this.tilt=damp(this.tilt,0,3.5,STEP);
    this.tick++;return
@@ -1669,7 +1686,9 @@ class Play {
    }
   }
   for(const m of this.team){
-   if(!this.joining)this.collect(m);
+   // Resolve the skin once, before pickup, so this tick tests the rendered pose.
+   if(this.updateSkin)this.updateSkin(m,STEP);
+   if(!this.joining||!replay)this.collect(m,replay,!!this.joining);
    this.stats.high=max(this.stats.high,m.r);
    if(m!==p&&!this.joining){
     const away=length2(p.x-m.x,p.y-m.y);
@@ -2820,6 +2839,82 @@ function skinStep(m,dt){
  const freq=ax*ax+ay*ay>s.gx*s.gx+s.gy*s.gy?244:52;
  s.gx=damp(s.gx,ax,freq,dt);s.gy=damp(s.gy,ay,freq,dt)
 }
+// Match the moving outline, including the flat edge after a landing.
+// Test the closest point of each edge, not only the mesh vertices.
+function rimMeetsDisk(h,x,y,r){
+ let a=h[h.length-1],inside=false;
+ for(let j=0;j<h.length;j++){
+  const b=h[j],dx=b.x-a.x,dy=b.y-a.y,px=x-a.x,py=y-a.y;
+  const u=clamp((px*dx+py*dy)/(dx*dx+dy*dy||1));
+  if(length2(px-u*dx,py-u*dy)<=r*r)return true;
+  if((a.y>y)!==(b.y>y)&&px<dx*py/dy)inside=!inside;
+  a=b
+ }
+ return inside
+}
+// Accessory outlines in the same face coordinates and order as bonnet() and
+// hats(). Rotate the few points only for a nearby fruit. No canvas readbacks.
+const hatOutline=[
+ [119,-39,114,-18,86,4,48,17,-43,17,-87,5,-105,-9,-115,-34,-64,-24,-56,-71,-45,-82,-8,-74,52,-84,65,-69,71,-30], // 星星牛仔
+ [108,-45,74,-30,-80,-36,-110,-50,-103,-83,-72,-120,-26,-139,22,-141,70,-121,98,-91], // 蘑菇伞
+ [118,-50,90,-41,-104,-47,-120,-57,-52,-115,57,-149,69,-146,122,-59], // 青叶探险家
+ [89,-59,30,-37,-42,-39,-88,-56,-84,-75,-29,-151,4,-158,35,-141], // 小黄鸭
+ [100,-93,89,-55,51,-43,-86,-47,-98,-107,-12,-142,7,-142,86,-118,99,-105], // 蓝帽邮差
+ [129,-49,90,-37,-116,-40,-136,-50,-129,-63,-82,-69,-52,-115,-25,-124,23,-124,102,-107,105,-71,130,-60], // 蝴蝶结草帽
+ [100,-43,-101,-48,-103,-54,-84,-109,-23,-140,17,-138,90,-108], // 海盐水手
+ [102,-43,-101,-45,-103,-63,-80,-69,-53,-110,-33,-120,-37,-161,-12,-171,13,-168,12,-122,45,-117,80,-83,88,-66,103,-60], // 雪绒毛线帽
+ [102,-12,90,-5,-97,-9,-101,-17,-94,-83,-52,-115,-25,-124,23,-124,50,-115,95,-83], // 冰川飞行员
+ [100,-43,-101,-46,-90,-97,-97,-161,-88,-186,-63,-193,-36,-164,-23,-123,23,-123,40,-172,63,-192,90,-187,97,-160,88,-102], // 垂耳兔
+ [125,-49,96,-41,-85,-35,-125,-49,-81,-73,-55,-120,-57,-173,-40,-188,-12,-167,33,-132,80,-68,120,-60], // 星月魔法师
+ [100,-43,-101,-48,-107,-128,-89,-147,-17,-177,9,-177,96,-138,104,-126], // 白绒主厨
+ [113,20,79,28,-104,25,-116,10,-104,-71,-73,-100,-15,-121,6,-120,11,-166,48,-175,46,-110,91,-88,108,-54], // 节拍耳机
+ [109,-56,75,-46,-53,-43,-88,-56,-85,-80,-52,-115,5,-136,50,-115,124,-70], // 网球明星
+ [71,-45,-72,-48,-101,-134,-86,-142,-40,-110,0,-164,39,-111,88,-141,100,-130], // 宝石王冠
+ [82,-37,-86,-40,-97,-63,17,-178,34,-172,98,-63], // 春日花芽
+ [127,-74,95,-42,-99,-45,-126,-74,-131,-97,-1,-150,32,-150,132,-97], // 闪电小侠
+ [100,-43,-101,-48,-93,-121,-77,-132,78,-132,97,-115], // 橘虎
+ [100,-43,-101,-48,-103,-59,-53,-128,-32,-138,-6,-154,15,-191,28,-187,31,-143,57,-125,103,-58], // 双樱桃
+ [132,-94,127,-78,100,-43,-93,-41,-139,-60,-143,-85,-25,-124,130,-116] // 小行星
+];
+const hatHull=hatOutline.map(row=>Array.from({length:row.length/2},()=>({x:0,y:0})));
+function hatSurface(p,t,frame){
+ const k=p.r,id=p.id;
+ const touch=clamp(max(p.contact*18,p.pressed*7,(p.skin?.stay||0)*15));
+ const squeeze=clamp((1-cos(frame.a))*.82-.46)*touch;
+ const hat=bonnetPose(p,t,frame,squeeze,false,id);
+ const U=cos(hat.da2),V=sin(hat.da2),points=hatHull[id],coords=hatOutline[id];
+ for(let i=0;i<points.length;i++){
+  const a=coords[i*2]*hat.sx*.01,b=coords[i*2+1]*hat.sy*.01;
+  points[i].x=k*(hat.ax+a*U-b*V);points[i].y=k*(hat.ay+b*U+a*V)
+ }
+ return points
+}
+function appleMeetsSkin(m,fruit,t,x,y){
+ const p=seated(m),dx=x+m.x-p.x,dy=y+m.y-p.y,d=length2(dx,dy);
+ if(d>(p.r*2.12+58)**2)return false;
+ if(d<(p.r*.46+26)**2)return true;
+ const hull=form(p,t);
+ if(rimMeetsDisk(hull,dx,dy,APPLE_R))return true;
+ const f=portraitPos(p,hull),hat=hatSurface(p,t,f);
+ const left=armPose(p,hull,f,t,-1),right=armPose(p,hull,f,t,1);
+ function edge(u,v,r){
+  return rimMeetsDisk(hat,u,v,r)||
+   left&&length2(u-left.x,v-left.y)<=(r+left.w*1.35)**2||
+   !!right&&length2(u-right.x,v-right.y)<=(r+right.w*1.35)**2
+ }
+ if(edge(dx,dy,APPLE_R))return true;
+ // Include the lobes, stem and leaf of the rocking apple. Its sparkles and
+ // the wings on a rescue fruit are decoration and cannot collect by themselves.
+ const i=fruit.i,a=.105*sin(t*3.1+i*.92),C=cos(a),S=sin(a);
+ const b=sin(t*3.4+i*2.91),sx=1+.023*b,sy=1-.026*b;
+ function disk(u,v,r){
+  const X=dx+u*sx*C-v*sy*S,Y=dy+u*sx*S+v*sy*C;
+  return rimMeetsDisk(hull,X,Y,r)||edge(X,Y,r)
+ }
+ if(disk(-14,-11,19)||disk(14,-10,19)||disk(-10,-29,8)||disk(-15,-39,7)||disk(7,-34,12))return true;
+ const L=cos(b*.119),M=sin(b*.119);
+ return disk(-5+23*L+12*M,-28+23*M-12*L,9)||disk(-5+30*L+18*M,-28+30*M-18*L,5)
+}
 function seated(m){
  const s=m.skin;
  if(!s||abs(s.gx)+abs(s.gy)<.01)return m;
@@ -2977,20 +3072,21 @@ function portrait(x,y,k,t=0,variant=0,smile=false){
  else{put(0,-.634,.0103,-.061);bonnet(1.01);pop()}
  pop()
 }
+function armPose(m,hull,frame,t,i){
+ const k=m.r,small=k<42,air=clamp(abs(m.vy)*.0012);
+ const arm=frame.a+i*(1.98-.38*air+sin(t*6.7+m.id*5.13+i*2)*(small?.128:.038));
+ const f=clamp(1-abs(cos(arm-PI))**5*.82*m.contact*19);
+ if(f<.68||m.stretch>.285||k>53&&air<=.42)return null;
+ const a=onHull(hull,arm);
+ return {x:a.x*.916,y:a.y*.916,w:(small?.174:.126)*k*f}
+}
 function arms(m,hull,frame,t,ink,front){
- const k=m.r,small=k<42;
+ if(!!front!==(clamp(abs(m.vy)*.0012)>.42))return;
  for(let i=-1;i<=1;i+=2){
-  const u=sin(t*6.7+m.id*5.13+i*2),air=clamp(abs(m.vy)*.0012);
-  const arm=frame.a+i*(1.98-.38*air+u*(small?.128:.038));
-  const a=onHull(hull,arm);
-  const f=clamp(1-abs(cos(arm-PI))**5*.82*m.contact*19);
-  const w=(small?.174:.126)*k*f;
-  if(f<.68||m.stretch>.285||k>53&&!front)continue;
-  if(!!front===(air>.42)){
-   put(a.x*.916,a.y*.916,w,frame.top-.37*i);
-   oval(0,.07,1.1,1.29,BODY,0,ink,1/max(w,.43));
-   pop()
-  }
+  const a=armPose(m,hull,frame,t,i);if(!a)continue;
+  put(a.x,a.y,a.w,frame.top-.37*i);
+  oval(0,.07,1.1,1.29,BODY,0,ink,1/max(a.w,.43));
+  pop()
  }
 }
 // Hats remain independent of the water surface, gaze and lip animation.
@@ -3009,6 +3105,35 @@ function hatPrint(i,t){
   })
  }
  c.drawImage(wardrobe,i%5*w,floor(i/5)*h,w,h,-170,-246,w*2,h*2)
+}
+function bonnetPose(m,t,frame,squeeze,free,variant=0){
+ const k=m.r,ka=frame.k,weight=clamp((sqrt(m.n)-1)/3.47),press=clamp(m.stretch*3.46);
+ const sink=(.622-.062*weight)*ka-.24*max(m.stretch,0)*ka;
+ const offset=clamp(m.vy*.000055,-.056,.058)+.025*cos(t*5+m.id);
+ const scaleY=ka*(1-.17*press)*(1-.328*squeeze);
+ const scaleX=ka*(.92+.03*sin(t*5.1+m.id)-.234*squeeze);
+ const da=frame.tilt-.066+.04*sin(t*3.1+m.id);
+ if(variant){
+  const rad=frame.room-.90*ka+offset-.106*squeeze;
+  return {ax:sin(frame.top)*rad,ay:-cos(frame.top)*rad,da2:da,sx:.82*scaleX,sy:.84*scaleY}
+ }
+ const inset=frame.room-(1-sink)*ka;
+ const rad=max(.246,inset-abs(m.stretch)*.105-(.157-.095*press)*squeeze+offset);
+ let ax=sin(frame.top)*rad,ay=-cos(frame.top)*rad;
+ let da2=da,sy=scaleY,sx=scaleX;
+ if(!free){
+  const ground=nearest(m.x+ax*k,m.y+ay*k,1.27*ka*k);
+  if(ground){
+   const align=atan2(-ground.nx,ground.ny);
+   const delta=arc(align-da);
+   const at=clamp(1-ground.d/(1.12*ka*k))*ramp(abs(delta),1.72,.36);
+   da2+=delta*at*.97;
+   sy*=1-.36*at;sx*=1-.13*at;
+   const need=max(0,.91*sy-ground.d/k);
+   ax+=ground.nx*need;ay+=ground.ny*need
+  }
+ }
+ return {ax,ay,da2,sx,sy}
 }
 function mascot(m,r,t,opt={}){
  if(m.r<.7)return;
@@ -3052,28 +3177,8 @@ function mascot(m,r,t,opt={}){
  };
  const variant=opt.variant??m.id;
  // The hat sits on the moving perimeter; it curls in as it rolls against a wall.
- const sink=(.622-.062*weight)*ka-.24*max(m.stretch,0)*ka;
- const offset=clamp(m.vy*.000055,-.056,.058)+.025*cos(t*5+m.id);
- const scaleY=ka*(1-.17*press)*(1-.328*squeeze);
- const scaleX=ka*(.92+.03*sin(t*5.1+m.id)-.234*squeeze);
- const da=frame.tilt-.066+.04*sin(t*3.1+m.id);
+ const {ax,ay,da2,sx,sy}=bonnetPose(m,t,frame,squeeze,opt.free,variant);
  if(!variant){
-  const inset=frame.room-(1-sink)*ka;
-  const rad=max(.246,inset-abs(m.stretch)*.105-(.157-.095*press)*squeeze+offset);
-  let ax=sin(frame.top)*rad,ay=-cos(frame.top)*rad;
-  let da2=da,sy=scaleY,sx=scaleX;
-  if(!opt.free){
-   const ground=nearest(m.x+ax*k,m.y+ay*k,1.27*ka*k);
-   if(ground){
-    const align=atan2(-ground.nx,ground.ny);
-    const delta=arc(align-da);
-    const at=clamp(1-ground.d/(1.12*ka*k))*ramp(abs(delta),1.72,.36);
-    da2+=delta*at*.97;
-    sy*=1-.36*at;sx*=1-.13*at;
-    const need=max(0,.91*sy-ground.d/k);
-    ax+=ground.nx*need;ay+=ground.ny*need
-   }
-  }
   const key=clamp(squeeze*.93*ramp(m.n,2,10));
   const reach=.454*fv+.102*sx;
   rot+=arc(da2-rot)*key*.94;
@@ -3084,8 +3189,7 @@ function mascot(m,r,t,opt={}){
   if(compact)hatPrint(0,t);else bonnet();pop()
  }else{
   expression();
-  const rad=frame.room-.90*ka+offset-.106*squeeze;
-  put(k*sin(frame.top)*rad,-k*cos(frame.top)*rad,k*.0082*scaleX,da,k*.0084*scaleY);
+  put(k*ax,k*ay,k*.01*sx,da2,k*.01*sy);
   if(compact)hatPrint(variant,t);else hats(variant,t,variant,0,true);pop()
  }
  pop()
@@ -3431,6 +3535,13 @@ function recital(r,v,t){
 
 // The replay carries only control changes at physics ticks. It uses the regular
 // physical simulation, level, sound callbacks, cloth skin and camera rig.
+// The shipped input tapes were recorded against the original mass-change
+// tick. Keep that timing only while playing a film. Takeover uses live contact
+// on the very next tick, including apples already touching the current group.
+function recordedAppleContact(p,it,t,tilt){
+ if(!(p.buoy>0||((p.jump>0||p.extra>0)&&abs(tilt)>=.049)))return false;
+ return length2(it.x-p.x,it.y+bob(t,it.i,0)-p.y)<=(25+p.r*.985)**2
+}
 function inputsFrom(line){
  const out=[],masks={r:RIGHT,l:LEFT,j:JUMP,x:SPLIT,m:JOIN,'-':0};
  let mask=0;
@@ -3730,7 +3841,7 @@ function soundEvent(key,params,at){
  if(!ghost)jukebox.cue(key,params)
 }
 function newWorld(){
- commitAlbum(run,true);run=new Play(soundEvent);openAlbum(run,'01');
+ commitAlbum(run,true);run=new Play(soundEvent,skinStep);openAlbum(run,'01');
  lens=new Lens(run);
  const p=run.lead;
  skinStep(p,STEP);
@@ -3784,13 +3895,12 @@ function viewMain(){
  }
  return v
 }
-function advanceWorld(mask){
+function advanceWorld(mask,recorded=!!film){
  if(ui.mode!=='play')return;
  const r=run;
  if(film)mask=tape[r.tick]??0;
- r.step(mask,film||manual?0:phoneTilt.value);
+ r.step(mask,film||manual?0:phoneTilt.value,recorded);
  if(r.album.dirty)commitAlbum(r,r.done);
- if(!r.done)for(const m of r.team)skinStep(m,STEP);
  lens.next(r);
  if(dual)trackDetail();
  if(film&&!r.done&&r.tick>tape.length+32){
@@ -4148,7 +4258,7 @@ const phoneTilt=(()=>{
  function refresh(){
   if(!opened)return;
   const centering=enabled&&zero===null;
-  note.textContent=error||(waiting?'请在系统提示中允许运动与方向访问。':centering?'保持平时的握姿，稍等一下…':enabled?'左右倾斜试试，回到刚才的握姿就能回正。':'握稳手机，开启后左右倾斜就能滚动。');
+  note.textContent=error||(waiting?'请在系统提示中允许运动与方向访问。':centering?'保持平时的握姿，稍等一下…':enabled?'左右倾斜滚动，轻点画面任意位置跳跃。':'握稳手机。开启后倾斜滚动，点屏幕跳跃。');
   note.classList.toggle('alert',!!error);
   options.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===level)));
   go.disabled=waiting||centering;
@@ -4328,7 +4438,7 @@ function buttonCoin(key,ico,x,y,a=1,k=27){
 
 function promptGuide(x,y,s=24,ink=INK){
  const arr=ui.pad?['L1 / R1  倾斜','A  跳跃','B  轻按分裂  长按合体']:
-  ui.touch?[phoneTilt.active?'左右倾斜手机':wide||CarArcade.paired?'左右键倾斜':'左右边缘倾斜','↑  跳跃','双圆键  轻按分裂  长按合体']:['← →  倾斜','空格  跳跃','X  轻按分裂  长按合体'];
+  ui.touch?[phoneTilt.active?'左右倾斜手机':wide||CarArcade.paired?'左右键倾斜':'左右边缘倾斜',phoneTilt.active?'点屏幕跳跃':'↑  跳跃','双圆键  轻按分裂  长按合体']:['← →  倾斜','空格  跳跃','X  轻按分裂  长按合体'];
  if(ui.pad&&CarArcade.ps){arr[1]='×  跳跃';arr[2]='○  轻按分裂  长按合体'}
  if(tall){
   text(arr[0]+'      '+arr[1],x,y-21,s,ink);text(arr[2],x,y+26,s,ink)
@@ -4431,7 +4541,7 @@ function pauseUI(t){
   text('本局',-285,1,25,INK);
   countLine(run.album,-212,0,1.118);
   pop();
-  if(tall&&ui.touch)text((phoneTilt.active?'倾斜手机':'两边倾斜')+'    ↑ 跳跃    双圆键分合',x,ty(-7),25,INK);
+  if(tall&&ui.touch)text(phoneTilt.active?'倾斜手机    轻点画面跳跃    双圆键分合':'两边倾斜    ↑ 跳跃    双圆键分合',x,ty(-7),25,INK);
   else if(tall)promptGuide(x,ty(-6),22);
   else promptGuide(x,ty(-10),23)
  }
@@ -4453,27 +4563,31 @@ function pauseUI(t){
 }
 function touchPads(){
  const a=touchMap(),u=run.time,grouped=wide||dual||CarArcade.paired;
- const sensor=buttonDown('left')||buttonDown('right')?0:phoneTilt.value;
  const fade=grouped?(u<2.57?.83:ui.touch?.71:.53):u<2.57?.69:ui.touch?.388:.155;
  for(const key of ['left','right','split','jump']){
-  const {x,y,r}=a[key];
-  const amount=key==='left'?-sensor:key==='right'?sensor:0;
-  const press=buttonDown(key)||amount>.035;
-  put(x,y,(press?.91:1)*r/46);alpha(press?.94:fade);
+  if(!a[key])continue;
+  const {x,y,r}=a[key],press=buttonDown(key);
+  put(x,y,(press?.91:1)*r/46);
+  alpha(press?.94:phoneTilt.active?.61:fade);
   if(grouped){
    const fill=key==='jump'?'#ed3c44':key==='split'?'#ffce37':'#fffdf4';
    circle(0,0,46,press?'#252246':fill,key==='left'||key==='right'?'#252246':'#fffdf4',3);
    bubbleIcon(key,0,0,26.5,press||key==='jump'?'#fffdf4':'#252246')
   }else{
-   const steering=amount>.035;
-   oval(0,0,46,46,steering?'#008572':press?'#fffdf9':'#fffbe9');
-   bubbleIcon(key,0,0,26.5,steering?'#fffdf4':'#0f3454');
-   if(steering){
-    c.beginPath();c.arc(0,0,40,-PI*.5,TAU*amount-PI*.5);
-    stroke('#ffe26b',5.2)
-   }
+   oval(0,0,46,46,press?'#fffdf9':'#fffbe9');
+   bubbleIcon(key,0,0,26.5,'#0f3454')
   }
   pop()
+ }
+ if(tapRing&&phoneTilt.active&&!prefs.reduced){
+  const k=(u-tapRing.at)/.22;
+  if(k>=0&&k<1){
+   put(tapRing.x,tapRing.y,tall?1.28:1);
+   alpha((1-k)*.84);
+   circle(0,0,16+41*k,null,'#16394b',6.4-2*k);
+   circle(0,0,16+41*k,null,'#fffef4',4-2*k);
+   pop()
+  }else tapRing=null
  }
 }
 function atPlay(t){
@@ -4521,9 +4635,10 @@ function secondUI(t){
 // Every device writes the same five bits; an edge stays queued until the
 // following physics tick, including very short taps between animation frames.
 const pressed=new Map(),pointers=new Map();
+let tapRing=null;
 let padBefore=[],axis='',pulse=0,holdTime=0,releaseTilt=false;
 function resetInput(){
- pressed.clear();pointers.clear();pulse=0;holdTime=0;releaseTilt=false;
+ tapRing=null;pressed.clear();pointers.clear();pulse=0;holdTime=0;releaseTilt=false;
 }
 function buttonDown(key){
  for(let action of pressed.values())if(action===key)return true;
@@ -4574,11 +4689,15 @@ function touchMap(){
  const gap=tall?147:126*k;
  const a=min(W*.206,87*k+max(0,max(safeArea.l,safeArea.r)-42));
  const y=H-(tall?188:88*k+max(0,safeArea.b-32)),r=50*k;
- return {left:{x:a,y,r},right:{x:a+gap,y,r},split:{x:W-a-gap,y,r},jump:{x:W-a,y:y-.448*r,r:r*1.095}}
+ const split={x:W-a-gap,y,r};
+ // In motion mode the whole playfield is the jump target. Keep the split
+ // control in its usual spot, so the former jump button area still jumps.
+ if(phoneTilt.active)return {split};
+ return {left:{x:a,y,r},right:{x:a+gap,y,r},split,jump:{x:W-a,y:y-.448*r,r:r*1.095}}
 }
 function touchButton(x,y){
  const map=touchMap();
- let closest='',priority=1.545;
+ let closest='',priority=phoneTilt.active?1.12:1.545;
  for(const [name,b] of Object.entries(map)){
   let norm=ovalDist(b.x-x,b.y-y)/b.r;
   if(norm<priority){priority=norm;closest=name}
@@ -4721,7 +4840,9 @@ function downPointer(e){
  ui.info=false;
  const id='touch'+e.pointerId;
  const manual=touchButton(x,y);
- const k=manual||(x<W*.383?'left':x>W*.617?'right':'jump');
+ const motion=phoneTilt.active;
+ const k=manual||(motion?'jump':x<W*.383?'left':x>W*.617?'right':'jump');
+ if(motion&&k==='jump')tapRing={x,y,at:run.time};
  canvas.setPointerCapture(e.pointerId);
  pointers.set(id,{x,y,k,manual,canJump:k!=='jump'&&!manual});
  hold(id,k)
@@ -4786,7 +4907,7 @@ function assistInput(mask){
  const many=r.team.length>1;
  const now=r.time;
  const button=ui.pad?(CarArcade.ps?'○':'B'):ui.touch?'双圆键':'X';
- const jump=ui.pad?(CarArcade.ps?'×':'A'):ui.touch?'↑':'空格';
+ const jump=ui.pad?'按 '+(CarArcade.ps?'×':'A'):phoneTilt.active?'轻点屏幕':ui.touch?'按 ↑':'按空格';
  const wait=abs(p.x-ui.assistX)<60&&abs(p.vy)<241;
  if(!wait){ui.still=0;ui.assistX=p.x}else ui.still+=STEP;
  const first=p.x>=4590&&p.x<5280&&p.y<1122;
@@ -4799,9 +4920,9 @@ function assistInput(mask){
  }else if(many&&p.x>=10068&&p.x<10660&&p.y>1692){
   say='按住 '+button+' 合体'
  }else if(ui.still>1.05&&abs(r.lean)>.21&&!p.chute){
-  say=(p.x>8320&&p.x<8700&&p.y>1440?'往左回到风口，再乘风飞起':'倾斜时按 '+jump+'，跳过山坡')
+  say=(p.x>8320&&p.x<8700&&p.y>1440?'往左回到风口，再乘风飞起':'倾斜时'+jump+'，跳过山坡')
  }else if(now>3.14&&now<5.2&&p.x<660&&r.stats.jump===0){
-  say=phoneTilt.active?'向右倾斜手机，按 ↑ 跳跃':ui.touch?'按住屏幕右侧，让山坡倾斜':ui.pad?'用肩键倾斜，按 '+jump+' 跳跃':'按住 → 倾斜，按空格跳跃'
+  say=phoneTilt.active?'向右倾斜手机，轻点任意位置跳跃':ui.touch?'按住屏幕右侧，让山坡倾斜':ui.pad?'用肩键倾斜，'+jump+' 跳跃':'按住 → 倾斜，按空格跳跃'
  }
  if(say&&((ui.tip!==say&&r.time-ui.hintAt>1.26)||r.time-ui.hintAt>5.47)){
   ui.assist=ui.tip=say;ui.hintAt=r.time;ui.hintUntil=r.time+2.44
